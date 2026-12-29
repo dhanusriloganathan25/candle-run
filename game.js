@@ -1477,24 +1477,36 @@
 
   function drawLightingOverlay() {
     const p = state.player;
-    const waxRatio = clamp(p.wax / 100, 0, 1);
+    const waxRatio = clamp(p.wax / p.maxWax, 0, 1);
+    const fuelCurve = Math.pow(waxRatio, 0.85);
     const flicker =
-      Math.sin(state.time * 13.7) * 5 +
-      Math.sin(state.time * 27.3) * 2.5 +
-      (waxRatio < 0.25 ? (Math.random() - 0.5) * 14 : 0);
+      waxRatio > 0
+        ? Math.sin(state.time * 13.7) * (3 + waxRatio * 2.5) +
+          Math.sin(state.time * 27.3) * 2 +
+          (waxRatio < 0.25 ? Math.sin(state.time * 53) * 6 : 0)
+        : 0;
 
-    const candleRadius = clamp(68 + waxRatio * 145 + flicker, 48, 250);
+    // Visible light radius shrinks smoothly as candle fuel decreases (235px -> 26px -> 0px)
+    const minRadius = waxRatio > 0 ? 26 : 0;
+    const maxRadius = 235;
+    const candleRadius =
+      waxRatio <= 0
+        ? 0
+        : clamp(minRadius + fuelCurve * (maxRadius - minRadius) + flicker, 18, 255);
 
-    // 1. Fill offscreen canvas with deep horror darkness
+    // 1. Fill offscreen canvas with deep darkness covering the entire maze
     lightCtx.globalCompositeOperation = "source-over";
     lightCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-    lightCtx.fillStyle = state.mode === "menu" ? "rgba(4, 3, 7, 0.86)" : "rgba(4, 3, 7, 0.96)";
+    const darknessAlpha =
+      state.mode === "menu" ? 0.86 : clamp(0.94 + (1 - waxRatio) * 0.055, 0.94, 0.995);
+    lightCtx.fillStyle = `rgba(3, 2, 6, ${darknessAlpha})`;
     lightCtx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-    // 2. Carve out lights with destination-out
+    // 2. Carve out radial lights with destination-out
     lightCtx.globalCompositeOperation = "destination-out";
 
     function punchLight(x, y, radius, innerStop = 0.2, strength = 1) {
+      if (radius <= 1) return;
       const grad = lightCtx.createRadialGradient(x, y, radius * innerStop * 0.2, x, y, radius);
       grad.addColorStop(0, `rgba(0, 0, 0, ${strength})`);
       grad.addColorStop(innerStop, `rgba(0, 0, 0, ${strength * 0.72})`);
@@ -1509,7 +1521,8 @@
     const candle = getCandleAnchor();
     const lightX = candle.flameX;
     const lightY = candle.flameY;
-    punchLight(lightX, lightY, candleRadius, 0.45, 1);
+    const lightStrength = waxRatio <= 0 ? 0 : clamp(0.55 + waxRatio * 0.45, 0.55, 1);
+    punchLight(lightX, lightY, candleRadius, 0.42, lightStrength);
 
     // Flare burst light
     if (state.flareWave) {
@@ -1543,23 +1556,25 @@
     ctx.drawImage(lightCanvas, 0, 0);
 
     // 3. Warm additive candle glow tint
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const glowGrad = ctx.createRadialGradient(
-      lightX,
-      lightY,
-      4,
-      lightX,
-      lightY,
-      candleRadius * 0.85
-    );
-    glowGrad.addColorStop(0, waxRatio < 0.25 ? "rgba(255, 95, 40, 0.34)" : "rgba(255, 175, 70, 0.26)");
-    glowGrad.addColorStop(1, "rgba(255, 120, 30, 0)");
-    ctx.fillStyle = glowGrad;
-    ctx.beginPath();
-    ctx.arc(lightX, lightY, candleRadius * 0.85, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    if (candleRadius > 1) {
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      const glowGrad = ctx.createRadialGradient(
+        lightX,
+        lightY,
+        4,
+        lightX,
+        lightY,
+        candleRadius * 0.85
+      );
+      glowGrad.addColorStop(0, waxRatio < 0.25 ? "rgba(255, 95, 40, 0.34)" : "rgba(255, 175, 70, 0.26)");
+      glowGrad.addColorStop(1, "rgba(255, 120, 30, 0)");
+      ctx.fillStyle = glowGrad;
+      ctx.beginPath();
+      ctx.arc(lightX, lightY, candleRadius * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // 4. Stalker's glowing red eyes pierce through the darkness!
     if (state.mode !== "menu") {
