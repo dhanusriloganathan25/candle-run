@@ -316,8 +316,19 @@
       vy: (Math.random() - 0.5) * 10 - 3,
       size: 0.8 + Math.random() * 1.8,
       alpha: 0.15 + Math.random() * 0.35,
+      phase: Math.random() * Math.PI * 2,
     });
   }
+
+  // Lightweight fixed pool of drifting dark fog banks for eerie corridor depth
+  const fogBanks = Array.from({ length: 6 }, (_, i) => ({
+    x: (i / 6) * WORLD_W + Math.random() * 120,
+    y: (i % 3) * (WORLD_H / 2.6) + 80,
+    vx: 8 + (i % 3) * 4,
+    vy: (i % 2 === 0 ? 1 : -1) * (2.5 + (i % 3)),
+    radius: 130 + (i % 3) * 45,
+    alpha: 0.08 + (i % 2) * 0.04,
+  }));
 
   // ---------------------------------------------------------------------------
   // Utility Helpers
@@ -1099,12 +1110,21 @@
   function updateEffects(dt) {
     // Dust motes always drift (including on menu screen)
     for (const m of state.dustMotes) {
-      m.x += m.vx * dt;
+      m.x += (m.vx + Math.sin(state.time * 0.8 + m.phase) * 4) * dt;
       m.y += m.vy * dt;
       if (m.x < 0) m.x += WORLD_W;
       if (m.x > WORLD_W) m.x -= WORLD_W;
       if (m.y < 0) m.y += WORLD_H;
       if (m.y > WORLD_H) m.y -= WORLD_H;
+    }
+
+    // Slow drifting dark fog banks across the catacomb
+    for (const f of fogBanks) {
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      if (f.x - f.radius > WORLD_W) f.x = -f.radius;
+      if (f.y < -f.radius * 0.5) f.y = WORLD_H + f.radius * 0.5;
+      if (f.y > WORLD_H + f.radius * 0.5) f.y = -f.radius * 0.5;
     }
 
     // Particles
@@ -1861,12 +1881,33 @@
     }
   }
 
+  function drawDarkFog() {
+    const deeperBoost = state.floor >= 2 ? 1.35 : 1;
+    ctx.save();
+    for (const f of fogBanks) {
+      const a = f.alpha * deeperBoost;
+      const grad = ctx.createRadialGradient(f.x, f.y, f.radius * 0.12, f.x, f.y, f.radius);
+      grad.addColorStop(0, `rgba(18, 16, 28, ${a.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(10, 9, 18, ${(a * 0.55).toFixed(3)})`);
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function drawLightingOverlay() {
     const p = state.player;
     const candle = getCandleAnchor();
     const waxRatio = candle.waxRatio;
     const fuelCurve = Math.pow(waxRatio, 0.85);
     const flickerMod = candle.flicker.wave * (3 + waxRatio * 3.5);
+    // Subtle organic environment breathing flicker (never obscures gameplay)
+    const envFlicker =
+      Math.sin(state.time * 1.9) * 0.008 +
+      (Math.sin(state.time * 7.3) > 0.96 ? 0.015 : 0);
 
     // Visible light radius shrinks with candle fuel and tightens slightly on deeper floors
     const minRadius = waxRatio > 0 ? (state.floor >= 2 ? 22 : 26) : 0;
@@ -1885,7 +1926,9 @@
     lightCtx.clearRect(0, 0, WORLD_W, WORLD_H);
     const floorDarkBoost = Math.min(0.035, (state.floor - 1) * 0.02);
     const darknessAlpha =
-      state.mode === "menu" ? 0.86 : clamp(0.94 + floorDarkBoost + (1 - waxRatio) * 0.055, 0.94, 0.996);
+      state.mode === "menu"
+        ? 0.85 + envFlicker
+        : clamp(0.94 + floorDarkBoost + (1 - waxRatio) * 0.055 + envFlicker, 0.93, 0.996);
     lightCtx.fillStyle = state.floor >= 2 ? `rgba(2, 2, 7, ${darknessAlpha})` : `rgba(3, 2, 6, ${darknessAlpha})`;
     lightCtx.fillRect(0, 0, WORLD_W, WORLD_H);
 
@@ -1980,14 +2023,36 @@
       ctx.restore();
     }
 
-    // 5. Drifting dust motes visible faintly inside darkness/light
+    // 5. Drifting dust motes catch the candlelight warmly when nearby
     ctx.save();
     for (const m of state.dustMotes) {
-      ctx.fillStyle = `rgba(255, 225, 170, ${m.alpha * 0.45})`;
+      const d = dist(m.x, m.y, lightX, lightY);
+      const litFactor = candleRadius > 1 ? clamp(1 - d / (candleRadius * 0.95), 0, 1) : 0;
+      const r = Math.round(165 + litFactor * 90);
+      const g = Math.round(170 + litFactor * 55);
+      const b = Math.round(190 - litFactor * 40);
+      const a = m.alpha * (0.22 + litFactor * 0.72);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
+      ctx.arc(m.x, m.y, m.size * (0.9 + litFactor * 0.25), 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+
+    // 6. Subtle atmospheric corner shadows to frame the single-screen viewport
+    ctx.save();
+    const edgeShade = ctx.createRadialGradient(
+      WORLD_W / 2,
+      WORLD_H / 2,
+      WORLD_H * 0.36,
+      WORLD_W / 2,
+      WORLD_H / 2,
+      WORLD_W * 0.62
+    );
+    edgeShade.addColorStop(0, "rgba(0, 0, 0, 0)");
+    edgeShade.addColorStop(1, "rgba(2, 1, 5, 0.42)");
+    ctx.fillStyle = edgeShade;
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     ctx.restore();
   }
 
@@ -2010,6 +2075,7 @@
     drawWaxPickups();
     drawStalker();
     drawPlayer();
+    drawDarkFog();
     drawParticlesAndWaves();
     drawLightingOverlay();
 
