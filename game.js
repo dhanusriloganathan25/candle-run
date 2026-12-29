@@ -23,9 +23,12 @@
   // DOM References
   const ui = {
     floor: document.getElementById("hud-floor"),
+    waxGroup: document.getElementById("hud-wax-group"),
     waxBar: document.getElementById("hud-wax-bar"),
     waxBarWrap: document.getElementById("wax-bar-wrap"),
     waxPct: document.getElementById("hud-wax-pct"),
+    fuelWarning: document.getElementById("hud-fuel-warning"),
+    fuelAlert: document.getElementById("fuel-alert"),
     altars: document.getElementById("hud-altars"),
     score: document.getElementById("hud-score"),
     status: document.getElementById("status-message"),
@@ -319,13 +322,32 @@
 
   function updateHUD() {
     const litCount = state.altars.filter((a) => a.lit).length;
-    const waxPct = Math.round(clamp(state.player.wax, 0, 100));
+    const exactPct = clamp((state.player.wax / state.player.maxWax) * 100, 0, 100);
+    const displayPct = Math.round(exactPct);
+    const isCritical = state.mode === "playing" && exactPct > 0 && exactPct <= 15;
+    const isLow = exactPct > 15 && exactPct <= 25;
 
     ui.floor.textContent = String(state.floor);
-    ui.waxPct.textContent = `${waxPct}%`;
-    ui.waxBar.style.width = `${waxPct}%`;
-    ui.waxBarWrap.setAttribute("aria-valuenow", String(waxPct));
-    ui.waxBar.classList.toggle("is-low", waxPct <= 25);
+    ui.waxPct.textContent = `${displayPct}%`;
+    ui.waxBar.style.width = `${exactPct.toFixed(2)}%`;
+    ui.waxBarWrap.setAttribute("aria-valuenow", String(displayPct));
+
+    ui.waxBar.classList.toggle("is-low", isLow);
+    ui.waxBar.classList.toggle("is-critical", exactPct <= 15);
+    ui.waxGroup.classList.toggle("is-low", isLow);
+    ui.waxGroup.classList.toggle("is-critical", exactPct <= 15);
+
+    if (exactPct <= 15) {
+      ui.fuelWarning.textContent = "CRITICAL";
+    } else if (isLow) {
+      ui.fuelWarning.textContent = "LOW";
+    } else {
+      ui.fuelWarning.textContent = "";
+    }
+
+    ui.fuelAlert.classList.toggle("is-visible", isCritical);
+    ui.vignette.classList.toggle("is-fuel-critical", isCritical);
+
     ui.altars.textContent = `${litCount} / ${state.altars.length}`;
     ui.score.textContent = String(state.score);
   }
