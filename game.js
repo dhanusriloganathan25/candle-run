@@ -53,6 +53,7 @@
     clearTime: document.getElementById("clear-time"),
     clearFuel: document.getElementById("clear-fuel"),
     clearScore: document.getElementById("clear-score"),
+    clearBreakdown: document.getElementById("clear-breakdown"),
     gameOverReason: document.getElementById("gameover-reason"),
     statFloor: document.getElementById("stat-floor"),
     statScore: document.getElementById("stat-score"),
@@ -1059,11 +1060,20 @@
     const levelSeconds = Math.max(0, state.elapsedTime - state.floorStartTime);
     const fuelLeftPct = Math.round(clamp((p.wax / p.maxWax) * 100, 0, 100));
 
-    state.score += 300 + Math.round(p.wax * 2);
+    // Calculate level completion + remaining candle fuel + time bonus
+    const clearBonus = 300 + (state.floor - 1) * 200;
+    const fuelBonus = fuelLeftPct * 3;
+    const timeBonus =
+      typeof state.levelTimeRemaining === "number"
+        ? Math.max(0, Math.floor(state.levelTimeRemaining)) * 5
+        : Math.max(0, 120 - Math.floor(levelSeconds)) * 2;
+
+    state.score += clearBonus + fuelBonus + timeBonus;
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
       localStorage.setItem(BEST_SCORE_KEY, String(state.bestScore));
     }
+
     state.keys.clear();
     ui.fuelAlert.classList.remove("is-visible");
     ui.vignette.classList.remove("is-fuel-critical", "is-danger");
@@ -1079,6 +1089,7 @@
     ui.clearTime.textContent = formatTime(levelSeconds);
     ui.clearFuel.textContent = `${fuelLeftPct}%`;
     ui.clearScore.textContent = String(state.score);
+    ui.clearBreakdown.textContent = `+${clearBonus} clear · +${fuelBonus} fuel · +${timeBonus} time`;
     ui.nextFloorBtn.textContent = `CONTINUE TO LEVEL ${nextLevel}`;
 
     updateHUD();

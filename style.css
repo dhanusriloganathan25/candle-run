@@ -440,6 +440,14 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.score-breakdown {
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  color: #cbbba6;
+  margin: -10px 0 18px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Footer */
 .footer-hint {
   font-size: 0.76rem;
