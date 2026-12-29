@@ -237,7 +237,14 @@
       y: TILE_SIZE * 1.5,
       vx: 0,
       vy: 0,
-      radius: 13,
+      width: 28,
+      height: 36,
+      radius: 12,
+      speed: 122,
+      sprintSpeed: 185,
+      facing: 1, // 1 = right, -1 = left
+      walkCycle: 0,
+      moving: false,
       wax: 100,
       maxWax: 100,
       flameLagX: 0,
@@ -356,6 +363,9 @@
           state.player.y = cy;
           state.player.vx = 0;
           state.player.vy = 0;
+          state.player.facing = 1;
+          state.player.walkCycle = 0;
+          state.player.moving = false;
           state.player.flareCooldown = 0;
           state.player.flameLagX = 0;
           state.player.flameLagY = 0;
@@ -433,6 +443,10 @@
   // ---------------------------------------------------------------------------
   function resolveWallCollision(entity) {
     const r = entity.radius;
+    // Clamp inside outer maze boundaries
+    entity.x = clamp(entity.x, r, WORLD_W - r);
+    entity.y = clamp(entity.y, r, WORLD_H - r);
+
     const minCol = Math.floor((entity.x - r) / TILE_SIZE) - 1;
     const maxCol = Math.floor((entity.x + r) / TILE_SIZE) + 1;
     const minRow = Math.floor((entity.y - r) / TILE_SIZE) - 1;
@@ -461,6 +475,10 @@
         }
       }
     }
+
+    // Final safety clamp within playable world canvas bounds
+    entity.x = clamp(entity.x, r, WORLD_W - r);
+    entity.y = clamp(entity.y, r, WORLD_H - r);
   }
 
   function hasLineOfSight(x1, y1, x2, y2) {
@@ -583,14 +601,17 @@
     if (state.keys.has("KeyD") || state.keys.has("ArrowRight")) ix += 1;
 
     const moving = ix !== 0 || iy !== 0;
+    p.moving = moving;
     if (moving) {
       const len = Math.hypot(ix, iy);
       ix /= len;
       iy /= len;
+      if (ix > 0.05) p.facing = 1;
+      else if (ix < -0.05) p.facing = -1;
     }
 
     p.sprinting = moving && (state.keys.has("ShiftLeft") || state.keys.has("ShiftRight"));
-    const speed = p.sprinting ? 185 : 122;
+    const speed = p.sprinting ? p.sprintSpeed : p.speed;
 
     const targetVx = ix * speed;
     const targetVy = iy * speed;
@@ -601,6 +622,12 @@
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     resolveWallCollision(p);
+
+    if (moving) {
+      p.walkCycle += dt * (p.sprinting ? 14 : 9);
+    } else {
+      p.walkCycle = 0;
+    }
 
     // Flame trails opposite to velocity
     p.flameLagX += (-p.vx * 0.03 - p.flameLagX) * Math.min(1, 10 * dt);
@@ -626,8 +653,10 @@
     }
 
     // Candle embers
+    const candleX = p.x + p.facing * 11 + p.flameLagX;
+    const candleY = p.y - 12 + p.flameLagY;
     if (Math.random() < (p.sprinting ? 0.55 : 0.24)) {
-      spawnEmber(p.x + p.flameLagX, p.y - 8 + p.flameLagY, p.wax < 25 ? "#ff6833" : "#ffc55a", 16, 0.45, 1.8);
+      spawnEmber(candleX, candleY, p.wax < 25 ? "#ff6833" : "#ffc55a", 16, 0.45, 1.8);
     }
 
     if (p.wax <= 0) {
@@ -1060,46 +1089,124 @@
     ctx.restore();
   }
 
+  // ---------------------------------------------------------------------------
+  // 2D Pixel-Art Horror Explorer Sprite Data (14 x 18 logical pixels)
+  // ---------------------------------------------------------------------------
+  const EXPLORER_PALETTE = {
+    ".": null,
+    "O": "#120c14", // dark outline
+    "H": "#2b2029", // hat / hood base
+    "h": "#4a3844", // hat highlight / rim
+    "S": "#e0bfa4", // pale explorer skin
+    "s": "#b58d72", // skin shadow
+    "E": "#1a0f18", // shadowed eye
+    "R": "#8f2d2d", // crimson scarf
+    "r": "#c44b3c", // scarf highlight
+    "C": "#3f383d", // trenchcoat dark
+    "c": "#5c5153", // trenchcoat mid
+    "B": "#6b472b", // leather satchel / belt
+    "G": "#d9a441", // brass buckle
+    "K": "#241d21", // boots
+    "W": "#f5ead2", // candle wax
+    "w": "#d4be98", // candle shade
+  };
+
+  // Idle / Step-A sprite frame (facing right)
+  const EXPLORER_FRAME_A = [
+    "....OOOOOO....",
+    "...OHhhhhHO...",
+    "..OHHHHHHHHO..",
+    ".OOHhhhhhhHOO.",
+    "..OOSSEESESO..",
+    "...OssSSssO...",
+    "..OORrrrrROO..",
+    ".OORRCccCRRO..",
+    ".OCcCBBGCcC...",
+    ".OCcCBBcCcCWO.",
+    "..OCccCccC.wO.",
+    "..OCCCCCCCO...",
+    "...OCCCCCO....",
+    "...OCC.CCO....",
+    "...OKO.OKO....",
+    "...OKO.OKO....",
+    "..OOKO.OKOO...",
+    "..OOOO.OOOO...",
+  ];
+
+  // Walk Step-B sprite frame (facing right)
+  const EXPLORER_FRAME_B = [
+    "....OOOOOO....",
+    "...OHhhhhHO...",
+    "..OHHHHHHHHO..",
+    ".OOHhhhhhhHOO.",
+    "..OOSSEESESO..",
+    "...OssSSssO...",
+    "..OORrrrrROO..",
+    ".OORRCccCRRO..",
+    ".OCcCBBGCcC...",
+    ".OCcCBBcCcCWO.",
+    "..OCccCccC.wO.",
+    "..OCCCCCCCO...",
+    "...OCCCCCO....",
+    "..OCC...CCO...",
+    "..OKO...OKO...",
+    ".OOKO...OKOO..",
+    ".OOOO...OOOO..",
+    "..............",
+  ];
+
   function drawPlayer() {
     const p = state.player;
+    const pixelScale = 2; // 14x18 -> 28x36 crisp pixel-art explorer
+    const stepFrame = p.moving && Math.sin(p.walkCycle) > 0 ? EXPLORER_FRAME_B : EXPLORER_FRAME_A;
+    const bobY = p.moving ? Math.round(Math.abs(Math.sin(p.walkCycle * 2)) * -1.5) : Math.round(Math.sin(state.time * 2.4) * 0.6);
+
     ctx.save();
-    ctx.translate(p.x, p.y);
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(p.x), Math.round(p.y));
 
-    // Ground shadow
-    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-    ctx.beginPath();
-    ctx.ellipse(0, 10, 12, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Pixelated ground shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+    ctx.fillRect(-10, 12, 20, 4);
+    ctx.fillRect(-8, 11, 16, 6);
 
-    // Cloak body
-    ctx.fillStyle = "#3a2c38";
-    ctx.beginPath();
-    ctx.arc(0, 1, 11, 0, Math.PI * 2);
-    ctx.fill();
+    // Draw sprite (flipped horizontally when facing left)
+    ctx.save();
+    ctx.scale(p.facing, 1);
+    const drawX = -Math.floor((14 * pixelScale) / 2);
+    const drawY = -Math.floor((18 * pixelScale) / 2) - 4 + bobY;
 
-    // Hood / shoulders highlight
-    ctx.fillStyle = "#5c454a";
-    ctx.beginPath();
-    ctx.arc(0, -1, 7.5, 0, Math.PI * 2);
-    ctx.fill();
+    for (let row = 0; row < stepFrame.length; row++) {
+      const line = stepFrame[row];
+      for (let col = 0; col < line.length; col++) {
+        const key = line[col];
+        const color = EXPLORER_PALETTE[key];
+        if (!color) continue;
+        ctx.fillStyle = color;
+        ctx.fillRect(drawX + col * pixelScale, drawY + row * pixelScale, pixelScale, pixelScale);
+      }
+    }
+    ctx.restore();
 
-    // Candle held slightly in front/above center
-    ctx.fillStyle = "#f5ead2";
-    ctx.fillRect(5, -8, 4.5, 9);
+    // Animated pixel-art candle flame held in explorer's extended hand
+    const waxRatio = clamp(p.wax / 100, 0, 1);
+    const flickerX = Math.round((Math.random() - 0.5) * 1.6);
+    const flameX = Math.round(p.facing * 9 + p.flameLagX * 0.55) + flickerX;
+    const flameY = -8 + bobY + Math.round(p.flameLagY * 0.45);
+    const tallFlame = waxRatio > 0.35;
 
-    const flameSize = 0.5 + (p.wax / 100) * 0.85;
-    const fx = 7.2 + p.flameLagX * 0.65 + (Math.random() - 0.5) * 1.1;
-    const fy = -11 + p.flameLagY * 0.65;
+    // Wick
+    ctx.fillStyle = "#1c1310";
+    ctx.fillRect(Math.round(p.facing * 9) - 1, -4 + bobY, 2, 2);
 
-    ctx.fillStyle = "#ff8524";
-    ctx.beginPath();
-    ctx.arc(fx, fy, 5 * flameSize, 0, Math.PI * 2);
-    ctx.fill();
+    // Outer orange pixel flame
+    ctx.fillStyle = waxRatio < 0.25 ? "#e24a1b" : "#ff8524";
+    ctx.fillRect(flameX - 3, flameY - (tallFlame ? 3 : 1), 6, tallFlame ? 7 : 5);
+    ctx.fillRect(flameX - 1, flameY - (tallFlame ? 6 : 3), 2, tallFlame ? 4 : 3);
 
+    // Inner bright yellow/white pixel core
     ctx.fillStyle = "#fff1b5";
-    ctx.beginPath();
-    ctx.arc(fx, fy + 1, 2.4 * flameSize, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(flameX - 1, flameY - 1, 2, 4);
 
     ctx.restore();
   }
@@ -1170,8 +1277,10 @@
       lightCtx.fill();
     }
 
-    // Player candle light
-    punchLight(p.x + p.flameLagX, p.y - 6 + p.flameLagY, candleRadius, 0.45, 1);
+    // Player candle light (aligned with explorer's raised candle hand)
+    const lightX = p.x + p.facing * 9 + p.flameLagX * 0.55;
+    const lightY = p.y - 8 + p.flameLagY * 0.45;
+    punchLight(lightX, lightY, candleRadius, 0.45, 1);
 
     // Flare burst light
     if (state.flareWave) {
@@ -1208,18 +1317,18 @@
     ctx.save();
     ctx.globalCompositeOperation = "screen";
     const glowGrad = ctx.createRadialGradient(
-      p.x + p.flameLagX,
-      p.y - 6 + p.flameLagY,
+      lightX,
+      lightY,
       4,
-      p.x + p.flameLagX,
-      p.y - 6 + p.flameLagY,
+      lightX,
+      lightY,
       candleRadius * 0.85
     );
     glowGrad.addColorStop(0, waxRatio < 0.25 ? "rgba(255, 95, 40, 0.34)" : "rgba(255, 175, 70, 0.26)");
     glowGrad.addColorStop(1, "rgba(255, 120, 30, 0)");
     ctx.fillStyle = glowGrad;
     ctx.beginPath();
-    ctx.arc(p.x + p.flameLagX, p.y - 6 + p.flameLagY, candleRadius * 0.85, 0, Math.PI * 2);
+    ctx.arc(lightX, lightY, candleRadius * 0.85, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
