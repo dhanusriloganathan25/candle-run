@@ -41,12 +41,14 @@
       menu: document.getElementById("overlay-menu"),
       pause: document.getElementById("overlay-pause"),
       levelclear: document.getElementById("overlay-levelclear"),
+      victory: document.getElementById("overlay-victory"),
       gameover: document.getElementById("overlay-gameover"),
     },
     startBtn: document.getElementById("btn-start"),
     resumeBtn: document.getElementById("btn-resume"),
     restartPauseBtn: document.getElementById("btn-restart-pause"),
     nextFloorBtn: document.getElementById("btn-next-floor"),
+    playAgainBtn: document.getElementById("btn-play-again"),
     retryBtn: document.getElementById("btn-retry"),
     levelClearTitle: document.getElementById("levelclear-title"),
     levelClearDesc: document.getElementById("levelclear-desc"),
@@ -54,6 +56,10 @@
     clearFuel: document.getElementById("clear-fuel"),
     clearScore: document.getElementById("clear-score"),
     clearBreakdown: document.getElementById("clear-breakdown"),
+    victoryTime: document.getElementById("victory-time"),
+    victoryFuel: document.getElementById("victory-fuel"),
+    victoryScore: document.getElementById("victory-score"),
+    victoryBreakdown: document.getElementById("victory-breakdown"),
     gameOverReason: document.getElementById("gameover-reason"),
     statFloor: document.getElementById("stat-floor"),
     statScore: document.getElementById("stat-score"),
@@ -618,10 +624,15 @@
     }
   }
 
+  const TOTAL_LEVELS = 2;
+
   function triggerGameOver(reason) {
-    if (state.mode === "gameover") return;
+    if (state.mode === "gameover" || state.mode === "victory") return;
     state.mode = "gameover";
+    state.keys.clear();
     state.shake = 14;
+    ui.fuelAlert.classList.remove("is-visible");
+    ui.vignette.classList.remove("is-fuel-critical");
     AudioSys.playGameOver();
 
     if (state.score > state.bestScore) {
@@ -880,8 +891,7 @@
     } else if (code === "Space" && state.mode === "playing") {
       triggerFlare();
     } else if (code === "Enter") {
-      if (state.mode === "menu") startNewGame();
-      else if (state.mode === "gameover") startNewGame();
+      if (state.mode === "menu" || state.mode === "gameover" || state.mode === "victory") startNewGame();
       else if (state.mode === "levelclear") advanceFloor();
     }
   });
@@ -901,6 +911,7 @@
 
   ui.startBtn.addEventListener("click", startNewGame);
   ui.retryBtn.addEventListener("click", startNewGame);
+  ui.playAgainBtn.addEventListener("click", startNewGame);
   ui.pauseBtn.addEventListener("click", togglePause);
   ui.resumeBtn.addEventListener("click", togglePause);
   ui.restartPauseBtn.addEventListener("click", startNewGame);
@@ -1192,8 +1203,19 @@
     ui.fuelAlert.classList.remove("is-visible");
     ui.vignette.classList.remove("is-fuel-critical", "is-danger");
     AudioSys.playLevelComplete();
-    state.mode = "levelclear";
+    // Show full Victory screen after completing Level 2 (final level)
+    if (state.floor >= TOTAL_LEVELS) {
+      state.mode = "victory";
+      ui.victoryTime.textContent = formatTime(state.elapsedTime);
+      ui.victoryFuel.textContent = `${fuelLeftPct}%`;
+      ui.victoryScore.textContent = String(state.score);
+      ui.victoryBreakdown.textContent = `+${clearBonus} clear · +${fuelBonus} fuel · +${timeBonus} time · Best: ${state.bestScore}`;
+      updateHUD();
+      setOverlay("victory");
+      return;
+    }
 
+    state.mode = "levelclear";
     const nextLevel = state.floor + 1;
     ui.levelClearTitle.textContent = `LEVEL ${state.floor} COMPLETE`;
     ui.levelClearDesc.textContent =
