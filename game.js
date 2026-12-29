@@ -572,6 +572,15 @@
     state.keys.delete(e.code);
   });
 
+  // Prevent stuck movement keys if the window loses focus
+  window.addEventListener("blur", () => {
+    state.keys.clear();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) state.keys.clear();
+  });
+
   ui.startBtn.addEventListener("click", startNewGame);
   ui.retryBtn.addEventListener("click", startNewGame);
   ui.pauseBtn.addEventListener("click", togglePause);
@@ -618,10 +627,22 @@
     const accel = moving ? 12 : 14;
     p.vx += (targetVx - p.vx) * Math.min(1, accel * dt);
     p.vy += (targetVy - p.vy) * Math.min(1, accel * dt);
+    if (!moving && Math.abs(p.vx) < 0.5) p.vx = 0;
+    if (!moving && Math.abs(p.vy) < 0.5) p.vy = 0;
 
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     resolveWallCollision(p);
+
+    // Keep player sprite fully inside the canvas boundaries and stop outward velocity
+    const minX = p.radius;
+    const maxX = WORLD_W - p.radius;
+    const minY = p.radius;
+    const maxY = WORLD_H - p.radius;
+    if (p.x <= minX && p.vx < 0) p.vx = 0;
+    if (p.x >= maxX && p.vx > 0) p.vx = 0;
+    if (p.y <= minY && p.vy < 0) p.vy = 0;
+    if (p.y >= maxY && p.vy > 0) p.vy = 0;
 
     if (moving) {
       p.walkCycle += dt * (p.sprinting ? 14 : 9);
