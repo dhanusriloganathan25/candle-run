@@ -1,0 +1,1301 @@
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // Constants & Canvas Setup
+  // ---------------------------------------------------------------------------
+  const TILE_SIZE = 48;
+  const COLS = 20;
+  const ROWS = 12;
+  const WORLD_W = COLS * TILE_SIZE; // 960
+  const WORLD_H = ROWS * TILE_SIZE; // 576
+  const BEST_SCORE_KEY = "candle_run_best_score";
+
+  const canvas = document.getElementById("game-canvas");
+  const ctx = canvas.getContext("2d");
+
+  // Offscreen lighting canvas for crisp dynamic darkness mask
+  const lightCanvas = document.createElement("canvas");
+  lightCanvas.width = WORLD_W;
+  lightCanvas.height = WORLD_H;
+  const lightCtx = lightCanvas.getContext("2d");
+
+  // DOM References
+  const ui = {
+    floor: document.getElementById("hud-floor"),
+    waxBar: document.getElementById("hud-wax-bar"),
+    waxBarWrap: document.getElementById("wax-bar-wrap"),
+    waxPct: document.getElementById("hud-wax-pct"),
+    altars: document.getElementById("hud-altars"),
+    score: document.getElementById("hud-score"),
+    status: document.getElementById("status-message"),
+    vignette: document.getElementById("screen-vignette"),
+    muteBtn: document.getElementById("btn-mute"),
+    pauseBtn: document.getElementById("btn-pause"),
+    overlays: {
+      menu: document.getElementById("overlay-menu"),
+      pause: document.getElementById("overlay-pause"),
+      levelclear: document.getElementById("overlay-levelclear"),
+      gameover: document.getElementById("overlay-gameover"),
+    },
+    startBtn: document.getElementById("btn-start"),
+    resumeBtn: document.getElementById("btn-resume"),
+    restartPauseBtn: document.getElementById("btn-restart-pause"),
+    nextFloorBtn: document.getElementById("btn-next-floor"),
+    retryBtn: document.getElementById("btn-retry"),
+    levelClearTitle: document.getElementById("levelclear-title"),
+    levelClearDesc: document.getElementById("levelclear-desc"),
+    gameOverReason: document.getElementById("gameover-reason"),
+    statFloor: document.getElementById("stat-floor"),
+    statScore: document.getElementById("stat-score"),
+    statBest: document.getElementById("stat-best"),
+  };
+
+  // ---------------------------------------------------------------------------
+  // Procedural Web Audio (no external assets required)
+  // ---------------------------------------------------------------------------
+  const AudioSys = {
+    ctx: null,
+    muted: false,
+    droneGain: null,
+    heartbeatTimer: 0,
+
+    unlock() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        this.ctx = new AudioCtx();
+        this.startAmbientDrone();
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    },
+
+    setMuted(flag) {
+      this.muted = flag;
+      if (this.droneGain && this.ctx) {
+        this.droneGain.gain.setTargetAtTime(flag ? 0 : 0.035, this.ctx.currentTime, 0.15);
+      }
+      ui.muteBtn.textContent = flag ? "🔇" : "🔊";
+    },
+
+    toggleMute() {
+      this.setMuted(!this.muted);
+    },
+
+    startAmbientDrone() {
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(this.muted ? 0 : 0.035, now);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(140, now);
+
+      const osc1 = this.ctx.createOscillator();
+      osc1.type = "sawtooth";
+      osc1.frequency.setValueAtTime(48, now);
+
+      const osc2 = this.ctx.createOscillator();
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(51.2, now);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc1.start();
+      osc2.start();
+      this.droneGain = gain;
+    },
+
+    playTone(freqStart, freqEnd, duration, type = "sine", volume = 0.08) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    },
+
+    playPickup() {
+      this.playTone(520, 880, 0.16, "triangle", 0.08);
+    },
+
+    playIgnite() {
+      this.playTone(190, 620, 0.28, "sawtooth", 0.07);
+      this.playTone(390, 780, 0.35, "sine", 0.07);
+    },
+
+    playFlare() {
+      this.playTone(280, 90, 0.4, "triangle", 0.11);
+      this.playTone(620, 180, 0.28, "sine", 0.06);
+    },
+
+    playHeartbeat() {
+      this.playTone(64, 34, 0.14, "sine", 0.1);
+      setTimeout(() => this.playTone(56, 30, 0.18, "sine", 0.08), 140);
+    },
+
+    playGateOpen() {
+      this.playTone(120, 260, 0.55, "sawtooth", 0.08);
+    },
+
+    playGameOver() {
+      this.playTone(180, 42, 0.75, "sawtooth", 0.12);
+    },
+  };
+
+  // ---------------------------------------------------------------------------
+  // Handcrafted Catacomb Floor Layouts (20 x 12)
+  // Legend:
+  //   # = Stone wall
+  //   . = Floor
+  //   P = Player spawn
+  //   S = Stalker spawn
+  //   A = Altar brazier
+  //   W = Wax shard
+  //   E = Exit gate
+  // ---------------------------------------------------------------------------
+  const LEVELS = [
+    [
+      "####################",
+      "#P..W..#.....#....A#",
+      "#.##.#.#.###.#.###.#",
+      "#.#..#...#W..#...#.#",
+      "#.#.###.##.#####.#.#",
+      "#...#...A#.....#...#",
+      "###.#.######.#.###.#",
+      "#W..#....#...#...W.#",
+      "#.##.###.#.#####.#.#",
+      "#..A...#...#S....#E#",
+      "#....#...#...###...#",
+      "####################",
+    ],
+    [
+      "####################",
+      "#P...#...W...#....E#",
+      "#.###.###.###.###.##",
+      "#...#..A#...#A..#..#",
+      "###.#.#.###.###.#.##",
+      "#W..#.#...W...#.#..#",
+      "#.##.##.#####.#.##.#",
+      "#.#...#.#...#.#....#",
+      "#.#.###.#.A.#.###.##",
+      "#.#..W..#...#..S#A.#",
+      "#...###...#...#....#",
+      "####################",
+    ],
+    [
+      "####################",
+      "#E#...W...#...W...P#",
+      "#.#.#####.#.#####.##",
+      "#...#A..#...#..A#..#",
+      "###.#.#.##.##.#.#.##",
+      "#W..#.#...#...#.#.W#",
+      "#.##..###.#.###..#.#",
+      "#..A#.....#.....#A.#",
+      "###.###.#####.###.##",
+      "#...#..S..#..W..#..#",
+      "#A..#...#...#...#..#",
+      "####################",
+    ],
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Game State
+  // ---------------------------------------------------------------------------
+  const state = {
+    mode: "menu", // menu | playing | paused | levelclear | gameover
+    floor: 1,
+    score: 0,
+    bestScore: Number(localStorage.getItem(BEST_SCORE_KEY) || 0),
+    time: 0,
+    shake: 0,
+    flareWave: null,
+    grid: [],
+    floorDetails: [],
+    altars: [],
+    waxPickups: [],
+    particles: [],
+    noiseRings: [],
+    exitGate: { x: 0, y: 0, open: false },
+    player: {
+      x: TILE_SIZE * 1.5,
+      y: TILE_SIZE * 1.5,
+      vx: 0,
+      vy: 0,
+      radius: 13,
+      wax: 100,
+      maxWax: 100,
+      flameLagX: 0,
+      flameLagY: 0,
+      sprinting: false,
+      flareCooldown: 0,
+      noiseTimer: 0,
+    },
+    stalker: {
+      x: WORLD_W - TILE_SIZE * 2,
+      y: WORLD_H - TILE_SIZE * 2,
+      radius: 15,
+      vx: 0,
+      vy: 0,
+      stunTimer: 0,
+      chasing: false,
+      targetX: WORLD_W / 2,
+      targetY: WORLD_H / 2,
+      wanderTimer: 0,
+      eyePulse: 0,
+      lastHeardX: null,
+      lastHeardY: null,
+      heardTimer: 0,
+    },
+    keys: new Set(),
+    dustMotes: [],
+    dangerLevel: 0,
+    statusTimer: 0,
+  };
+
+  // Seed drifting ambient dust motes
+  for (let i = 0; i < 42; i++) {
+    state.dustMotes.push({
+      x: Math.random() * WORLD_W,
+      y: Math.random() * WORLD_H,
+      vx: (Math.random() - 0.5) * 14,
+      vy: (Math.random() - 0.5) * 10 - 3,
+      size: 0.8 + Math.random() * 1.8,
+      alpha: 0.15 + Math.random() * 0.35,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Utility Helpers
+  // ---------------------------------------------------------------------------
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function dist(x1, y1, x2, y2) {
+    return Math.hypot(x2 - x1, y2 - y1);
+  }
+
+  function isWallTile(col, row) {
+    if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return true;
+    return state.grid[row][col] === "#";
+  }
+
+  function setStatus(msg, duration = 3.0) {
+    ui.status.textContent = msg;
+    state.statusTimer = duration;
+  }
+
+  function setOverlay(activeKey) {
+    Object.entries(ui.overlays).forEach(([key, el]) => {
+      el.classList.toggle("is-visible", key === activeKey);
+    });
+  }
+
+  function updateHUD() {
+    const litCount = state.altars.filter((a) => a.lit).length;
+    const waxPct = Math.round(clamp(state.player.wax, 0, 100));
+
+    ui.floor.textContent = String(state.floor);
+    ui.waxPct.textContent = `${waxPct}%`;
+    ui.waxBar.style.width = `${waxPct}%`;
+    ui.waxBarWrap.setAttribute("aria-valuenow", String(waxPct));
+    ui.waxBar.classList.toggle("is-low", waxPct <= 25);
+    ui.altars.textContent = `${litCount} / ${state.altars.length}`;
+    ui.score.textContent = String(state.score);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Level Loader
+  // ---------------------------------------------------------------------------
+  function loadFloor(floorNum) {
+    const template = LEVELS[(floorNum - 1) % LEVELS.length];
+    state.grid = [];
+    state.floorDetails = [];
+    state.altars = [];
+    state.waxPickups = [];
+    state.particles = [];
+    state.noiseRings = [];
+    state.flareWave = null;
+    state.dangerLevel = 0;
+
+    for (let r = 0; r < ROWS; r++) {
+      const rowArr = [];
+      const detailRow = [];
+      for (let c = 0; c < COLS; c++) {
+        const ch = template[r][c];
+        const cx = c * TILE_SIZE + TILE_SIZE / 2;
+        const cy = r * TILE_SIZE + TILE_SIZE / 2;
+
+        rowArr.push(ch === "#" ? "#" : ".");
+        // Deterministic subtle floor texture variation
+        const seed = (r * 37 + c * 17 + floorNum * 13) % 100;
+        detailRow.push({
+          shade: (seed % 11) - 5,
+          crack: seed < 18,
+          moss: seed > 84,
+        });
+
+        if (ch === "P") {
+          state.player.x = cx;
+          state.player.y = cy;
+          state.player.vx = 0;
+          state.player.vy = 0;
+          state.player.flareCooldown = 0;
+          state.player.flameLagX = 0;
+          state.player.flameLagY = 0;
+        } else if (ch === "S") {
+          state.stalker.x = cx;
+          state.stalker.y = cy;
+          state.stalker.vx = 0;
+          state.stalker.vy = 0;
+          state.stalker.stunTimer = 1.2;
+          state.stalker.chasing = false;
+          state.stalker.lastHeardX = null;
+          state.stalker.lastHeardY = null;
+          state.stalker.heardTimer = 0;
+          state.stalker.targetX = cx;
+          state.stalker.targetY = cy;
+        } else if (ch === "A") {
+          state.altars.push({ x: cx, y: cy, lit: false, pulse: Math.random() * Math.PI * 2 });
+        } else if (ch === "W") {
+          state.waxPickups.push({ x: cx, y: cy, taken: false, bob: Math.random() * Math.PI * 2 });
+        } else if (ch === "E") {
+          state.exitGate = { x: cx, y: cy, open: false };
+        }
+      }
+      state.grid.push(rowArr);
+      state.floorDetails.push(detailRow);
+    }
+
+    // Restore a fair amount of wax on descend, slightly less on deeper floors
+    state.player.wax = floorNum === 1 ? 100 : Math.min(100, Math.max(70, state.player.wax + 35));
+    setStatus(`Floor ${floorNum}: Ignite all ${state.altars.length} altars to open the exit gate.`, 4.5);
+    updateHUD();
+  }
+
+  function startNewGame() {
+    AudioSys.unlock();
+    state.floor = 1;
+    state.score = 0;
+    state.player.wax = 100;
+    loadFloor(1);
+    state.mode = "playing";
+    setOverlay(null);
+  }
+
+  function togglePause() {
+    if (state.mode === "playing") {
+      state.mode = "paused";
+      setOverlay("pause");
+    } else if (state.mode === "paused") {
+      state.mode = "playing";
+      setOverlay(null);
+    }
+  }
+
+  function triggerGameOver(reason) {
+    if (state.mode === "gameover") return;
+    state.mode = "gameover";
+    state.shake = 14;
+    AudioSys.playGameOver();
+
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+      localStorage.setItem(BEST_SCORE_KEY, String(state.bestScore));
+    }
+
+    ui.gameOverReason.textContent = reason;
+    ui.statFloor.textContent = String(state.floor);
+    ui.statScore.textContent = String(state.score);
+    ui.statBest.textContent = String(state.bestScore);
+    ui.vignette.classList.add("is-danger");
+    setOverlay("gameover");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Collision & Line of Sight
+  // ---------------------------------------------------------------------------
+  function resolveWallCollision(entity) {
+    const r = entity.radius;
+    const minCol = Math.floor((entity.x - r) / TILE_SIZE) - 1;
+    const maxCol = Math.floor((entity.x + r) / TILE_SIZE) + 1;
+    const minRow = Math.floor((entity.y - r) / TILE_SIZE) - 1;
+    const maxRow = Math.floor((entity.y + r) / TILE_SIZE) + 1;
+
+    for (let row = minRow; row <= maxRow; row++) {
+      for (let col = minCol; col <= maxCol; col++) {
+        if (!isWallTile(col, row)) continue;
+        const rx = col * TILE_SIZE;
+        const ry = row * TILE_SIZE;
+        const closestX = clamp(entity.x, rx, rx + TILE_SIZE);
+        const closestY = clamp(entity.y, ry, ry + TILE_SIZE);
+        const dx = entity.x - closestX;
+        const dy = entity.y - closestY;
+        const dSq = dx * dx + dy * dy;
+
+        if (dSq < r * r) {
+          const d = Math.sqrt(dSq);
+          if (d > 0.0001) {
+            const overlap = r - d;
+            entity.x += (dx / d) * overlap;
+            entity.y += (dy / d) * overlap;
+          } else {
+            entity.x += r;
+          }
+        }
+      }
+    }
+  }
+
+  function hasLineOfSight(x1, y1, x2, y2) {
+    const steps = Math.ceil(dist(x1, y1, x2, y2) / 14);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      if (isWallTile(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Particles & Effects
+  // ---------------------------------------------------------------------------
+  function spawnEmber(x, y, color = "#ffbe55", speed = 28, life = 0.55, size = 2.2) {
+    const angle = Math.random() * Math.PI * 2;
+    state.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed * (0.4 + Math.random() * 0.6),
+      vy: Math.sin(angle) * speed * (0.4 + Math.random() * 0.6) - 18,
+      life,
+      maxLife: life,
+      size,
+      color,
+    });
+  }
+
+  function triggerFlare() {
+    if (state.mode !== "playing") return;
+    if (state.player.flareCooldown > 0 || state.player.wax <= 8) return;
+
+    state.player.wax = Math.max(0, state.player.wax - 8);
+    state.player.flareCooldown = 1.6;
+    state.shake = Math.max(state.shake, 7);
+    state.flareWave = {
+      x: state.player.x,
+      y: state.player.y,
+      radius: 16,
+      maxRadius: 270,
+      alpha: 1,
+    };
+    AudioSys.playFlare();
+
+    for (let i = 0; i < 26; i++) {
+      spawnEmber(state.player.x, state.player.y, i % 2 ? "#ffd980" : "#ff7e29", 95, 0.7, 2.8);
+    }
+
+    // Repel / stun The Hollow if caught in flare radius
+    const dToStalker = dist(state.player.x, state.player.y, state.stalker.x, state.stalker.y);
+    if (dToStalker < 250) {
+      state.stalker.stunTimer = 2.2;
+      const angle = Math.atan2(state.stalker.y - state.player.y, state.stalker.x - state.player.x);
+      state.stalker.vx = Math.cos(angle) * 180;
+      state.stalker.vy = Math.sin(angle) * 180;
+      state.score += 25;
+      setStatus("Your flare pushed the shadow back!", 2.4);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input Listeners
+  // ---------------------------------------------------------------------------
+  window.addEventListener("keydown", (e) => {
+    const code = e.code;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+    state.keys.add(code);
+
+    if (code === "KeyP" || code === "Escape") {
+      if (state.mode === "playing" || state.mode === "paused") {
+        togglePause();
+      }
+    } else if (code === "KeyM") {
+      AudioSys.toggleMute();
+    } else if (code === "Space" && state.mode === "playing") {
+      triggerFlare();
+    } else if (code === "Enter") {
+      if (state.mode === "menu") startNewGame();
+      else if (state.mode === "gameover") startNewGame();
+      else if (state.mode === "levelclear") advanceFloor();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    state.keys.delete(e.code);
+  });
+
+  ui.startBtn.addEventListener("click", startNewGame);
+  ui.retryBtn.addEventListener("click", startNewGame);
+  ui.pauseBtn.addEventListener("click", togglePause);
+  ui.resumeBtn.addEventListener("click", togglePause);
+  ui.restartPauseBtn.addEventListener("click", startNewGame);
+  ui.muteBtn.addEventListener("click", () => AudioSys.toggleMute());
+
+  function advanceFloor() {
+    state.floor += 1;
+    loadFloor(state.floor);
+    state.mode = "playing";
+    setOverlay(null);
+  }
+
+  ui.nextFloorBtn.addEventListener("click", advanceFloor);
+
+  // ---------------------------------------------------------------------------
+  // Simulation Update
+  // ---------------------------------------------------------------------------
+  function updatePlayer(dt) {
+    const p = state.player;
+    let ix = 0;
+    let iy = 0;
+    if (state.keys.has("KeyW") || state.keys.has("ArrowUp")) iy -= 1;
+    if (state.keys.has("KeyS") || state.keys.has("ArrowDown")) iy += 1;
+    if (state.keys.has("KeyA") || state.keys.has("ArrowLeft")) ix -= 1;
+    if (state.keys.has("KeyD") || state.keys.has("ArrowRight")) ix += 1;
+
+    const moving = ix !== 0 || iy !== 0;
+    if (moving) {
+      const len = Math.hypot(ix, iy);
+      ix /= len;
+      iy /= len;
+    }
+
+    p.sprinting = moving && (state.keys.has("ShiftLeft") || state.keys.has("ShiftRight"));
+    const speed = p.sprinting ? 185 : 122;
+
+    const targetVx = ix * speed;
+    const targetVy = iy * speed;
+    const accel = moving ? 12 : 14;
+    p.vx += (targetVx - p.vx) * Math.min(1, accel * dt);
+    p.vy += (targetVy - p.vy) * Math.min(1, accel * dt);
+
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    resolveWallCollision(p);
+
+    // Flame trails opposite to velocity
+    p.flameLagX += (-p.vx * 0.03 - p.flameLagX) * Math.min(1, 10 * dt);
+    p.flameLagY += (-p.vy * 0.03 - p.flameLagY) * Math.min(1, 10 * dt);
+
+    if (p.flareCooldown > 0) p.flareCooldown -= dt;
+
+    // Candle wax drain (slightly faster while sprinting or on deeper floors)
+    const drainBase = 1.65 + (state.floor - 1) * 0.25;
+    const drainRate = p.sprinting ? drainBase * 1.9 : drainBase;
+    p.wax = Math.max(0, p.wax - drainRate * dt);
+
+    // Noise ring when sprinting alerts The Hollow
+    if (p.sprinting) {
+      p.noiseTimer -= dt;
+      if (p.noiseTimer <= 0) {
+        p.noiseTimer = 0.42;
+        state.noiseRings.push({ x: p.x, y: p.y, radius: 10, maxRadius: 150, alpha: 0.45 });
+        state.stalker.lastHeardX = p.x;
+        state.stalker.lastHeardY = p.y;
+        state.stalker.heardTimer = 3.2;
+      }
+    }
+
+    // Candle embers
+    if (Math.random() < (p.sprinting ? 0.55 : 0.24)) {
+      spawnEmber(p.x + p.flameLagX, p.y - 8 + p.flameLagY, p.wax < 25 ? "#ff6833" : "#ffc55a", 16, 0.45, 1.8);
+    }
+
+    if (p.wax <= 0) {
+      triggerGameOver("YOUR FLAME DIED");
+    }
+  }
+
+  function pickRandomFloorSpot() {
+    for (let i = 0; i < 40; i++) {
+      const c = 1 + Math.floor(Math.random() * (COLS - 2));
+      const r = 1 + Math.floor(Math.random() * (ROWS - 2));
+      if (!isWallTile(c, r)) {
+        return { x: c * TILE_SIZE + TILE_SIZE / 2, y: r * TILE_SIZE + TILE_SIZE / 2 };
+      }
+    }
+    return { x: WORLD_W / 2, y: WORLD_H / 2 };
+  }
+
+  function updateStalker(dt) {
+    const s = state.stalker;
+    const p = state.player;
+    s.eyePulse += dt * 4.2;
+
+    if (s.stunTimer > 0) {
+      s.stunTimer -= dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vx *= Math.pow(0.08, dt);
+      s.vy *= Math.pow(0.08, dt);
+      resolveWallCollision(s);
+      s.chasing = false;
+      return;
+    }
+
+    const dToPlayer = dist(s.x, s.y, p.x, p.y);
+    const seesPlayer = dToPlayer < 230 && hasLineOfSight(s.x, s.y, p.x, p.y);
+
+    if (seesPlayer) {
+      s.chasing = true;
+      s.targetX = p.x;
+      s.targetY = p.y;
+    } else if (s.heardTimer > 0 && s.lastHeardX !== null) {
+      s.heardTimer -= dt;
+      s.chasing = true;
+      s.targetX = s.lastHeardX;
+      s.targetY = s.lastHeardY;
+    } else {
+      s.chasing = false;
+      s.wanderTimer -= dt;
+      if (s.wanderTimer <= 0 || dist(s.x, s.y, s.targetX, s.targetY) < 28) {
+        const spot = pickRandomFloorSpot();
+        s.targetX = spot.x;
+        s.targetY = spot.y;
+        s.wanderTimer = 3.5 + Math.random() * 2.5;
+      }
+    }
+
+    const angle = Math.atan2(s.targetY - s.y, s.targetX - s.x);
+    const baseSpeed = 58 + (state.floor - 1) * 10;
+    const speed = s.chasing ? baseSpeed + 28 : baseSpeed;
+
+    s.vx = Math.cos(angle) * speed;
+    s.vy = Math.sin(angle) * speed;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+
+    // Gentle wall sliding around corners
+    resolveWallCollision(s);
+
+    // Subtle repulsion from lit altar braziers
+    for (const altar of state.altars) {
+      if (!altar.lit) continue;
+      const d = dist(s.x, s.y, altar.x, altar.y);
+      if (d < 54 && d > 0.1) {
+        const push = (54 - d) * 3.5 * dt;
+        s.x += ((s.x - altar.x) / d) * push;
+        s.y += ((s.y - altar.y) / d) * push;
+      }
+    }
+
+    // Danger feedback & heartbeat
+    state.dangerLevel = clamp(1 - (dToPlayer - 40) / 210, 0, 1);
+    ui.vignette.classList.toggle("is-danger", state.dangerLevel > 0.45);
+
+    if (state.dangerLevel > 0.25) {
+      AudioSys.heartbeatTimer -= dt;
+      if (AudioSys.heartbeatTimer <= 0) {
+        AudioSys.playHeartbeat();
+        AudioSys.heartbeatTimer = clamp(1.15 - state.dangerLevel * 0.72, 0.36, 1.15);
+      }
+    }
+
+    if (dToPlayer < s.radius + p.radius - 3) {
+      triggerGameOver("THE HOLLOW CAUGHT YOU");
+    }
+  }
+
+  function updateInteractions() {
+    const p = state.player;
+
+    // Wax pickups
+    for (const w of state.waxPickups) {
+      if (w.taken) continue;
+      if (dist(p.x, p.y, w.x, w.y) < 26) {
+        w.taken = true;
+        p.wax = Math.min(p.maxWax, p.wax + 30);
+        state.score += 50;
+        AudioSys.playPickup();
+        setStatus("Wax shard collected (+30% flame).", 2.2);
+        for (let i = 0; i < 12; i++) spawnEmber(w.x, w.y, "#ffe08a", 45, 0.5, 2.2);
+      }
+    }
+
+    // Altars
+    let litCount = 0;
+    for (const altar of state.altars) {
+      if (altar.lit) {
+        litCount++;
+        if (Math.random() < 0.18) {
+          spawnEmber(altar.x + (Math.random() - 0.5) * 10, altar.y - 6, "#ffae42", 22, 0.55, 2.0);
+        }
+        continue;
+      }
+      if (dist(p.x, p.y, altar.x, altar.y) < 34) {
+        altar.lit = true;
+        litCount++;
+        p.wax = Math.min(p.maxWax, p.wax + 12);
+        state.score += 150;
+        state.shake = Math.max(state.shake, 5);
+        AudioSys.playIgnite();
+        for (let i = 0; i < 22; i++) spawnEmber(altar.x, altar.y, "#ffbe55", 65, 0.65, 2.6);
+        setStatus(`Altar lit! (${litCount}/${state.altars.length})`, 2.5);
+      }
+    }
+
+    // Unlock exit gate when all altars are lit
+    if (!state.exitGate.open && litCount === state.altars.length && state.altars.length > 0) {
+      state.exitGate.open = true;
+      state.score += 200;
+      AudioSys.playGateOpen();
+      setStatus("All altars ignited! The iron exit gate is OPEN!", 4.5);
+    }
+
+    // Reach exit gate
+    if (state.exitGate.open && dist(p.x, p.y, state.exitGate.x, state.exitGate.y) < 30) {
+      state.score += 300 + Math.round(p.wax * 2);
+      if (state.score > state.bestScore) {
+        state.bestScore = state.score;
+        localStorage.setItem(BEST_SCORE_KEY, String(state.bestScore));
+      }
+      state.mode = "levelclear";
+      ui.levelClearTitle.textContent = `FLOOR ${state.floor} CLEARED`;
+      ui.levelClearDesc.textContent = `Score: ${state.score} — The catacomb grows colder below...`;
+      setOverlay("levelclear");
+    }
+  }
+
+  function updateEffects(dt) {
+    // Dust motes always drift (including on menu screen)
+    for (const m of state.dustMotes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.x < 0) m.x += WORLD_W;
+      if (m.x > WORLD_W) m.x -= WORLD_W;
+      if (m.y < 0) m.y += WORLD_H;
+      if (m.y > WORLD_H) m.y -= WORLD_H;
+    }
+
+    // Particles
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= Math.pow(0.25, dt);
+      pt.vy *= Math.pow(0.25, dt);
+    }
+
+    // Noise rings
+    for (let i = state.noiseRings.length - 1; i >= 0; i--) {
+      const nr = state.noiseRings[i];
+      nr.radius += 210 * dt;
+      nr.alpha -= 0.72 * dt;
+      if (nr.alpha <= 0 || nr.radius >= nr.maxRadius) {
+        state.noiseRings.splice(i, 1);
+      }
+    }
+
+    // Flare shockwave
+    if (state.flareWave) {
+      state.flareWave.radius += 560 * dt;
+      state.flareWave.alpha -= 1.65 * dt;
+      if (state.flareWave.alpha <= 0 || state.flareWave.radius >= state.flareWave.maxRadius) {
+        state.flareWave = null;
+      }
+    }
+
+    if (state.shake > 0) {
+      state.shake = Math.max(0, state.shake - dt * 28);
+    }
+
+    if (state.statusTimer > 0) {
+      state.statusTimer -= dt;
+      if (state.statusTimer <= 0 && state.mode === "playing") {
+        ui.status.textContent = state.exitGate.open
+          ? "Escape through the glowing exit gate!"
+          : "Ignite every altar to unseal the exit gate.";
+      }
+    }
+  }
+
+  function update(dt) {
+    state.time += dt;
+    updateEffects(dt);
+
+    if (state.mode === "menu") {
+      // Gentle living ember effect on start screen
+      if (Math.random() < 0.16) {
+        spawnEmber(state.player.x, state.player.y - 8, "#ffc15e", 14, 0.55, 1.8);
+      }
+      return;
+    }
+
+    if (state.mode !== "playing") return;
+
+    updatePlayer(dt);
+    updateStalker(dt);
+    updateInteractions();
+    updateHUD();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering System
+  // ---------------------------------------------------------------------------
+  function drawWorld() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = c * TILE_SIZE;
+        const y = r * TILE_SIZE;
+        const d = state.floorDetails[r][c];
+
+        if (state.grid[r][c] === "#") {
+          // Stone wall base
+          ctx.fillStyle = "#1c1824";
+          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+
+          // Inner carved stone block
+          ctx.fillStyle = "#262130";
+          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 6);
+
+          // Top bevel highlight
+          ctx.fillStyle = "rgba(255, 220, 175, 0.08)";
+          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, 3);
+
+          // Bottom shadow lip
+          ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+          ctx.fillRect(x, y + TILE_SIZE - 6, TILE_SIZE, 6);
+
+          // Subtle mortar line
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + 4, y + TILE_SIZE / 2);
+          ctx.lineTo(x + TILE_SIZE - 4, y + TILE_SIZE / 2);
+          ctx.stroke();
+        } else {
+          // Textured stone floor tile
+          const base = 24 + d.shade;
+          ctx.fillStyle = `rgb(${base + 4}, ${base}, ${base + 9})`;
+          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+
+          if (d.crack) {
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
+            ctx.beginPath();
+            ctx.moveTo(x + 12, y + 10);
+            ctx.lineTo(x + 22, y + 21);
+            ctx.lineTo(x + 18, y + 34);
+            ctx.stroke();
+          } else if (d.moss) {
+            ctx.fillStyle = "rgba(42, 62, 46, 0.28)";
+            ctx.beginPath();
+            ctx.arc(x + 14, y + 36, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+  }
+
+  function drawExitGate() {
+    const g = state.exitGate;
+    const x = g.x - 18;
+    const y = g.y - 20;
+
+    ctx.save();
+    ctx.fillStyle = g.open ? "#2c3d2d" : "#1f1821";
+    ctx.fillRect(x, y, 36, 40);
+
+    if (g.open) {
+      const pulse = 0.75 + Math.sin(state.time * 5) * 0.2;
+      const grad = ctx.createRadialGradient(g.x, g.y, 4, g.x, g.y, 26);
+      grad.addColorStop(0, `rgba(170, 255, 195, ${pulse})`);
+      grad.addColorStop(1, "rgba(40, 140, 80, 0.15)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x + 3, y + 3, 30, 34);
+    } else {
+      ctx.strokeStyle = "#5c5163";
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 4; i++) {
+        const bx = x + 7 + i * 7;
+        ctx.beginPath();
+        ctx.moveTo(bx, y + 2);
+        ctx.lineTo(bx, y + 38);
+        ctx.stroke();
+      }
+    }
+
+    ctx.strokeStyle = g.open ? "#7effa6" : "#6c594f";
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x, y, 36, 40);
+    ctx.restore();
+  }
+
+  function drawAltars() {
+    for (const altar of state.altars) {
+      ctx.save();
+      ctx.translate(altar.x, altar.y);
+
+      // Pedestal shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+      ctx.beginPath();
+      ctx.ellipse(0, 10, 15, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stone brazier basin
+      ctx.fillStyle = "#3c3442";
+      ctx.beginPath();
+      ctx.arc(0, 2, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = altar.lit ? "#ffae42" : "#6b5d70";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = "#18131d";
+      ctx.beginPath();
+      ctx.arc(0, 1, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (altar.lit) {
+        const flicker = Math.sin(state.time * 14 + altar.pulse) * 2.2;
+        ctx.fillStyle = "#ff801f";
+        ctx.beginPath();
+        ctx.moveTo(-8, 2);
+        ctx.quadraticCurveTo(0, -18 + flicker, 8, 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffe28a";
+        ctx.beginPath();
+        ctx.moveTo(-4, 2);
+        ctx.quadraticCurveTo(0, -10 + flicker * 0.7, 4, 2);
+        ctx.fill();
+      } else {
+        // Subtle pulsing unlit rune hint
+        const glow = 0.25 + Math.sin(state.time * 3 + altar.pulse) * 0.15;
+        ctx.fillStyle = `rgba(255, 190, 110, ${glow})`;
+        ctx.beginPath();
+        ctx.arc(0, 1, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawWaxPickups() {
+    for (const w of state.waxPickups) {
+      if (w.taken) continue;
+      const bobY = Math.sin(state.time * 3.5 + w.bob) * 3;
+      ctx.save();
+      ctx.translate(w.x, w.y + bobY);
+
+      ctx.fillStyle = "rgba(255, 200, 90, 0.22)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wax shard / stubby candle
+      ctx.fillStyle = "#f2dfb3";
+      ctx.fillRect(-4, -3, 8, 10);
+      ctx.fillStyle = "#ffcf5c";
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.quadraticCurveTo(4, -5, 0, -2);
+      ctx.quadraticCurveTo(-4, -5, 0, -11);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  function drawStalker() {
+    const s = state.stalker;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+
+    // Shadow cloak body
+    const pulse = Math.sin(s.eyePulse) * 2;
+    ctx.fillStyle = s.stunTimer > 0 ? "rgba(90, 70, 95, 0.55)" : "rgba(6, 3, 10, 0.94)";
+    ctx.beginPath();
+    ctx.arc(0, -2, s.radius + pulse * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tattered lower shadow
+    ctx.beginPath();
+    ctx.moveTo(-s.radius, 0);
+    ctx.lineTo(-10, 18 + pulse);
+    ctx.lineTo(0, 10);
+    ctx.lineTo(10, 19 - pulse);
+    ctx.lineTo(s.radius, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawPlayer() {
+    const p = state.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 12, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cloak body
+    ctx.fillStyle = "#3a2c38";
+    ctx.beginPath();
+    ctx.arc(0, 1, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hood / shoulders highlight
+    ctx.fillStyle = "#5c454a";
+    ctx.beginPath();
+    ctx.arc(0, -1, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Candle held slightly in front/above center
+    ctx.fillStyle = "#f5ead2";
+    ctx.fillRect(5, -8, 4.5, 9);
+
+    const flameSize = 0.5 + (p.wax / 100) * 0.85;
+    const fx = 7.2 + p.flameLagX * 0.65 + (Math.random() - 0.5) * 1.1;
+    const fy = -11 + p.flameLagY * 0.65;
+
+    ctx.fillStyle = "#ff8524";
+    ctx.beginPath();
+    ctx.arc(fx, fy, 5 * flameSize, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#fff1b5";
+    ctx.beginPath();
+    ctx.arc(fx, fy + 1, 2.4 * flameSize, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawParticlesAndWaves() {
+    // Noise rings
+    for (const nr of state.noiseRings) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 190, 120, ${Math.max(0, nr.alpha)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(nr.x, nr.y, nr.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Flare wave
+    if (state.flareWave) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 222, 130, ${Math.max(0, state.flareWave.alpha)})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(state.flareWave.x, state.flareWave.y, state.flareWave.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Embers
+    for (const pt of state.particles) {
+      const a = clamp(pt.life / pt.maxLife, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * a, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawLightingOverlay() {
+    const p = state.player;
+    const waxRatio = clamp(p.wax / 100, 0, 1);
+    const flicker =
+      Math.sin(state.time * 13.7) * 5 +
+      Math.sin(state.time * 27.3) * 2.5 +
+      (waxRatio < 0.25 ? (Math.random() - 0.5) * 14 : 0);
+
+    const candleRadius = clamp(68 + waxRatio * 145 + flicker, 48, 250);
+
+    // 1. Fill offscreen canvas with deep horror darkness
+    lightCtx.globalCompositeOperation = "source-over";
+    lightCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+    lightCtx.fillStyle = state.mode === "menu" ? "rgba(4, 3, 7, 0.86)" : "rgba(4, 3, 7, 0.96)";
+    lightCtx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // 2. Carve out lights with destination-out
+    lightCtx.globalCompositeOperation = "destination-out";
+
+    function punchLight(x, y, radius, innerStop = 0.2, strength = 1) {
+      const grad = lightCtx.createRadialGradient(x, y, radius * innerStop * 0.2, x, y, radius);
+      grad.addColorStop(0, `rgba(0, 0, 0, ${strength})`);
+      grad.addColorStop(innerStop, `rgba(0, 0, 0, ${strength * 0.72})`);
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      lightCtx.fillStyle = grad;
+      lightCtx.beginPath();
+      lightCtx.arc(x, y, radius, 0, Math.PI * 2);
+      lightCtx.fill();
+    }
+
+    // Player candle light
+    punchLight(p.x + p.flameLagX, p.y - 6 + p.flameLagY, candleRadius, 0.45, 1);
+
+    // Flare burst light
+    if (state.flareWave) {
+      punchLight(state.flareWave.x, state.flareWave.y, state.flareWave.radius + 70, 0.5, state.flareWave.alpha);
+    }
+
+    // Altars
+    for (const altar of state.altars) {
+      if (altar.lit) {
+        punchLight(altar.x, altar.y, 128 + Math.sin(state.time * 9 + altar.pulse) * 6, 0.42, 0.95);
+      } else {
+        punchLight(altar.x, altar.y, 44, 0.35, 0.38);
+      }
+    }
+
+    // Wax shards faintly glint in darkness
+    for (const w of state.waxPickups) {
+      if (!w.taken) punchLight(w.x, w.y, 38, 0.3, 0.45);
+    }
+
+    // Exit gate glow
+    punchLight(
+      state.exitGate.x,
+      state.exitGate.y,
+      state.exitGate.open ? 120 : 48,
+      0.4,
+      state.exitGate.open ? 0.95 : 0.32
+    );
+
+    // Composite darkness mask onto main canvas
+    ctx.drawImage(lightCanvas, 0, 0);
+
+    // 3. Warm additive candle glow tint
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    const glowGrad = ctx.createRadialGradient(
+      p.x + p.flameLagX,
+      p.y - 6 + p.flameLagY,
+      4,
+      p.x + p.flameLagX,
+      p.y - 6 + p.flameLagY,
+      candleRadius * 0.85
+    );
+    glowGrad.addColorStop(0, waxRatio < 0.25 ? "rgba(255, 95, 40, 0.34)" : "rgba(255, 175, 70, 0.26)");
+    glowGrad.addColorStop(1, "rgba(255, 120, 30, 0)");
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.arc(p.x + p.flameLagX, p.y - 6 + p.flameLagY, candleRadius * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Stalker's glowing red eyes pierce through the darkness!
+    if (state.mode !== "menu") {
+      const s = state.stalker;
+      const d = dist(p.x, p.y, s.x, s.y);
+      const eyeAlpha = clamp(1 - (d - 60) / 360, 0.22, 1) * (s.stunTimer > 0 ? 0.35 : 0.95);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.fillStyle = `rgba(255, 45, 45, ${eyeAlpha})`;
+      ctx.shadowColor = "rgba(255, 30, 30, 0.9)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(-5, -5, 2.5, 0, Math.PI * 2);
+      ctx.arc(5, -5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 5. Drifting dust motes visible faintly inside darkness/light
+    ctx.save();
+    for (const m of state.dustMotes) {
+      ctx.fillStyle = `rgba(255, 225, 170, ${m.alpha * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.save();
+    ctx.fillStyle = "#040307";
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // Subtle camera shake on flare / danger / death
+    if (state.shake > 0.2) {
+      const sx = (Math.random() - 0.5) * state.shake;
+      const sy = (Math.random() - 0.5) * state.shake;
+      ctx.translate(sx, sy);
+    }
+
+    drawWorld();
+    drawExitGate();
+    drawAltars();
+    drawWaxPickups();
+    drawStalker();
+    drawPlayer();
+    drawParticlesAndWaves();
+    drawLightingOverlay();
+
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main Loop & Initialization
+  // ---------------------------------------------------------------------------
+  let lastTime = 0;
+
+  function gameLoop(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+    const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+    lastTime = timestamp;
+
+    update(dt);
+    render();
+    requestAnimationFrame(gameLoop);
+  }
+
+  function init() {
+    loadFloor(1);
+    updateHUD();
+    setOverlay("menu");
+    requestAnimationFrame(gameLoop);
+  }
+
+  init();
+})();
