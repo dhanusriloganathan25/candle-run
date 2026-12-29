@@ -29,6 +29,8 @@
     waxPct: document.getElementById("hud-wax-pct"),
     fuelWarning: document.getElementById("hud-fuel-warning"),
     fuelAlert: document.getElementById("fuel-alert"),
+    timerGroup: document.getElementById("hud-timer-group"),
+    timer: document.getElementById("hud-timer"),
     altars: document.getElementById("hud-altars"),
     score: document.getElementById("hud-score"),
     status: document.getElementById("status-message"),
@@ -222,6 +224,11 @@
     ],
   ];
 
+  // Fixed countdown time limits (seconds) for timed floors
+  const LEVEL_TIME_LIMITS = {
+    2: 90,
+  };
+
   // Controlled shifting stone slabs per floor (never permanently seal any route)
   const LEVEL_MOVING_WALLS = {
     2: [
@@ -243,6 +250,7 @@
     time: 0,
     elapsedTime: 0,
     floorStartTime: 0,
+    levelTimeRemaining: null,
     lowWaxWarned: false,
     shake: 0,
     flareWave: null,
@@ -367,6 +375,16 @@
 
     ui.altars.textContent = `${litCount} / ${state.altars.length}`;
     ui.score.textContent = String(state.score);
+
+    const hasTimer = typeof state.levelTimeRemaining === "number";
+    ui.timerGroup.classList.toggle("is-hidden", !hasTimer);
+    if (hasTimer) {
+      const rem = Math.max(0, state.levelTimeRemaining);
+      ui.timer.textContent = formatTime(Math.ceil(rem));
+      ui.timerGroup.classList.toggle("is-urgent", rem <= 15);
+    } else {
+      ui.timerGroup.classList.remove("is-urgent");
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -462,8 +480,11 @@
       });
     }
 
-    // Reset per-floor completion timer and restore a fair amount of wax on descend
+    // Reset per-floor completion timer and fixed countdown limit (e.g., Level 2 = 90s)
     state.floorStartTime = state.elapsedTime;
+    state.levelTimeRemaining = Object.prototype.hasOwnProperty.call(LEVEL_TIME_LIMITS, floorNum)
+      ? LEVEL_TIME_LIMITS[floorNum]
+      : null;
     state.player.wax = floorNum === 1 ? 100 : Math.min(100, Math.max(70, state.player.wax + 35));
     if (floorNum === 1) {
       setStatus(
@@ -1184,6 +1205,17 @@
     if (state.mode !== "playing") return;
 
     state.elapsedTime += dt;
+
+    // Continuous countdown timer for timed levels (Level 2)
+    if (typeof state.levelTimeRemaining === "number") {
+      state.levelTimeRemaining = Math.max(0, state.levelTimeRemaining - dt);
+      if (state.levelTimeRemaining <= 0) {
+        updateHUD();
+        triggerGameOver("TIME RAN OUT");
+        return;
+      }
+    }
+
     updateMovingWalls(dt);
     updatePlayer(dt);
     updateStalker(dt);

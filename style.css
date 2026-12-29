@@ -164,6 +164,15 @@ body {
   to { opacity: 1; }
 }
 
+.hud-timer.is-hidden {
+  display: none;
+}
+
+.hud-timer.is-urgent #hud-timer {
+  color: #ff5b5b;
+  animation: textPulse 0.55s ease-in-out infinite alternate;
+}
+
 .hud-actions {
   gap: 10px;
 }
