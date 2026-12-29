@@ -65,16 +65,24 @@
   // ---------------------------------------------------------------------------
   const AudioSys = {
     ctx: null,
+    masterGain: null,
     muted: false,
     droneGain: null,
+    flameGain: null,
     heartbeatTimer: 0,
+    footstepTimer: 0,
+    collisionCooldown: 0,
 
     unlock() {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
         this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
+        this.masterGain.connect(this.ctx.destination);
         this.startAmbientDrone();
+        this.startCandleFlameLoop();
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
@@ -83,10 +91,12 @@
 
     setMuted(flag) {
       this.muted = flag;
-      if (this.droneGain && this.ctx) {
-        this.droneGain.gain.setTargetAtTime(flag ? 0 : 0.035, this.ctx.currentTime, 0.15);
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(flag ? 0 : 1, this.ctx.currentTime, 0.08);
       }
       ui.muteBtn.textContent = flag ? "🔇" : "🔊";
+      ui.muteBtn.setAttribute("aria-pressed", flag ? "true" : "false");
+      ui.muteBtn.title = flag ? "Unmute Sound (M)" : "Mute Sound (M)";
     },
 
     toggleMute() {
@@ -94,35 +104,81 @@
     },
 
     startAmbientDrone() {
-      if (!this.ctx) return;
+      if (!this.ctx || !this.masterGain) return;
       const now = this.ctx.currentTime;
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(this.muted ? 0 : 0.035, now);
+      gain.gain.setValueAtTime(0.04, now);
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = "lowpass";
-      filter.frequency.setValueAtTime(140, now);
+      filter.frequency.setValueAtTime(135, now);
+
+      // Slow breathing LFO modulates the horror drone cutoff
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(0.14, now);
+      lfoGain.gain.setValueAtTime(42, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
 
       const osc1 = this.ctx.createOscillator();
       osc1.type = "sawtooth";
-      osc1.frequency.setValueAtTime(48, now);
+      osc1.frequency.setValueAtTime(46, now);
 
       const osc2 = this.ctx.createOscillator();
       osc2.type = "triangle";
-      osc2.frequency.setValueAtTime(51.2, now);
+      osc2.frequency.setValueAtTime(49.1, now);
 
       osc1.connect(filter);
       osc2.connect(filter);
       filter.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain);
 
       osc1.start();
       osc2.start();
+      lfo.start();
       this.droneGain = gain;
     },
 
+    startCandleFlameLoop() {
+      if (!this.ctx || !this.masterGain) return;
+      // Short procedural noise buffer for soft candle hiss/flicker warmth
+      const len = Math.floor(this.ctx.sampleRate * 1.5);
+      const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const crackle = Math.random() > 0.996 ? (Math.random() * 2 - 1) * 0.9 : 0;
+        data[i] = (Math.random() * 2 - 1) * 0.14 + crackle;
+      }
+
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      const bandpass = this.ctx.createBiquadFilter();
+      bandpass.type = "bandpass";
+      bandpass.frequency.setValueAtTime(980, this.ctx.currentTime);
+      bandpass.Q.setValueAtTime(1.1, this.ctx.currentTime);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.018, this.ctx.currentTime);
+
+      source.connect(bandpass);
+      bandpass.connect(gain);
+      gain.connect(this.masterGain);
+      source.start();
+      this.flameGain = gain;
+    },
+
+    updateCandleFlame(waxRatio, active) {
+      if (!this.flameGain || !this.ctx) return;
+      const target = active && waxRatio > 0 ? 0.008 + waxRatio * 0.022 : 0;
+      this.flameGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+    },
+
     playTone(freqStart, freqEnd, duration, type = "sine", volume = 0.08) {
-      if (this.muted || !this.ctx) return;
+      if (this.muted || !this.ctx || !this.masterGain) return;
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -134,9 +190,27 @@
       gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain);
       osc.start(now);
       osc.stop(now + duration + 0.02);
+    },
+
+    playFootstep(sprinting) {
+      if (this.muted || !this.ctx) return;
+      const jitter = 0.88 + Math.random() * 0.24;
+      this.playTone(
+        (sprinting ? 115 : 88) * jitter,
+        42,
+        sprinting ? 0.07 : 0.085,
+        "triangle",
+        sprinting ? 0.065 : 0.042
+      );
+    },
+
+    playWallBump() {
+      if (this.muted || !this.ctx || this.collisionCooldown > 0) return;
+      this.collisionCooldown = 0.28;
+      this.playTone(105, 44, 0.09, "sine", 0.065);
     },
 
     playPickup() {
@@ -162,8 +236,15 @@
       this.playTone(120, 260, 0.55, "sawtooth", 0.08);
     },
 
+    playLevelComplete() {
+      this.playTone(220, 220, 0.4, "triangle", 0.075);
+      setTimeout(() => this.playTone(277.2, 277.2, 0.45, "triangle", 0.075), 110);
+      setTimeout(() => this.playTone(329.6, 332, 0.7, "sine", 0.09), 220);
+    },
+
     playGameOver() {
-      this.playTone(180, 42, 0.75, "sawtooth", 0.12);
+      this.playTone(196, 48, 0.85, "sawtooth", 0.12);
+      setTimeout(() => this.playTone(130, 34, 0.9, "triangle", 0.09), 180);
     },
   };
 
@@ -669,13 +750,19 @@
       for (let row = minRow; row <= maxRow; row++) {
         for (let col = minCol; col <= maxCol; col++) {
           if (!isWallTile(col, row)) continue;
-          resolveCircleVsRect(entity, col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+          const hit = resolveCircleVsRect(entity, col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+          if (hit && entity === state.player && (Math.abs(entity.vx) > 25 || Math.abs(entity.vy) > 25)) {
+            AudioSys.playWallBump();
+          }
         }
       }
 
       // Dynamic shifting maze walls (smoothly push player/stalker out so no one gets trapped)
       for (const mw of state.movingWalls) {
-        resolveCircleVsRect(entity, mw.x, mw.y, TILE_SIZE, TILE_SIZE);
+        const hit = resolveCircleVsRect(entity, mw.x, mw.y, TILE_SIZE, TILE_SIZE);
+        if (hit && entity === state.player && mw.moving) {
+          AudioSys.playWallBump();
+        }
       }
 
       // Treat stone altar braziers as solid circular obstacles (lightable within reach)
@@ -738,6 +825,11 @@
   }
 
   function triggerFlare() {
+    if (AudioSys.collisionCooldown > 0) {
+      AudioSys.collisionCooldown = Math.max(0, AudioSys.collisionCooldown - dt);
+    }
+    AudioSys.updateCandleFlame(clamp(state.player.wax / state.player.maxWax, 0, 1), state.mode === "playing");
+
     if (state.mode !== "playing") return;
     if (state.player.flareCooldown > 0 || state.player.wax <= 8) return;
 
@@ -860,8 +952,14 @@
 
     if (moving) {
       p.walkCycle += dt * (p.sprinting ? 14 : 9);
+      AudioSys.footstepTimer -= dt;
+      if (AudioSys.footstepTimer <= 0) {
+        AudioSys.playFootstep(p.sprinting);
+        AudioSys.footstepTimer = p.sprinting ? 0.24 : 0.38;
+      }
     } else {
       p.walkCycle = 0;
+      AudioSys.footstepTimer = 0.08;
     }
 
     // Flame trails opposite to velocity
@@ -1066,6 +1164,11 @@
   }
 
   function completeLevel() {
+    if (AudioSys.collisionCooldown > 0) {
+      AudioSys.collisionCooldown = Math.max(0, AudioSys.collisionCooldown - dt);
+    }
+    AudioSys.updateCandleFlame(clamp(state.player.wax / state.player.maxWax, 0, 1), state.mode === "playing");
+
     if (state.mode !== "playing") return;
     const p = state.player;
     const levelSeconds = Math.max(0, state.elapsedTime - state.floorStartTime);
@@ -1088,7 +1191,7 @@
     state.keys.clear();
     ui.fuelAlert.classList.remove("is-visible");
     ui.vignette.classList.remove("is-fuel-critical", "is-danger");
-    AudioSys.playGateOpen();
+    AudioSys.playLevelComplete();
     state.mode = "levelclear";
 
     const nextLevel = state.floor + 1;
@@ -1232,6 +1335,11 @@
       }
       return;
     }
+
+    if (AudioSys.collisionCooldown > 0) {
+      AudioSys.collisionCooldown = Math.max(0, AudioSys.collisionCooldown - dt);
+    }
+    AudioSys.updateCandleFlame(clamp(state.player.wax / state.player.maxWax, 0, 1), state.mode === "playing");
 
     if (state.mode !== "playing") return;
 
