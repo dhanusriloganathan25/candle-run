@@ -237,7 +237,7 @@
     particles: [],
     noiseRings: [],
     spawnPoint: { x: TILE_SIZE * 1.5, y: TILE_SIZE * 1.5 },
-    exitGate: { x: 0, y: 0, open: false },
+    exitGate: { x: 0, y: 0, width: 36, height: 40, open: false, sealedHintTimer: 0 },
     player: {
       x: TILE_SIZE * 1.5,
       y: TILE_SIZE * 1.5,
@@ -412,7 +412,7 @@
         } else if (ch === "W") {
           state.waxPickups.push({ x: cx, y: cy, taken: false, bob: Math.random() * Math.PI * 2 });
         } else if (ch === "E") {
-          state.exitGate = { x: cx, y: cy, open: false };
+          state.exitGate = { x: cx, y: cy, width: 36, height: 40, open: false, sealedHintTimer: 0 };
         }
       }
       state.grid.push(rowArr);
@@ -938,18 +938,44 @@
       setStatus("All altars ignited! The iron exit gate is OPEN!", 4.5);
     }
 
-    // Reach exit gate
-    if (state.exitGate.open && dist(p.x, p.y, state.exitGate.x, state.exitGate.y) < 30) {
-      state.score += 300 + Math.round(p.wax * 2);
-      if (state.score > state.bestScore) {
-        state.bestScore = state.score;
-        localStorage.setItem(BEST_SCORE_KEY, String(state.bestScore));
+    // Exact circle-vs-rect collision check between player and exit door
+    const g = state.exitGate;
+    const gx = g.x - g.width / 2;
+    const gy = g.y - g.height / 2;
+    const nearestX = clamp(p.x, gx, gx + g.width);
+    const nearestY = clamp(p.y, gy, gy + g.height);
+    const dxExit = p.x - nearestX;
+    const dyExit = p.y - nearestY;
+    const touchingExit = dxExit * dxExit + dyExit * dyExit <= p.radius * p.radius;
+
+    if (touchingExit) {
+      if (g.open) {
+        completeLevel();
+      } else if (state.time > g.sealedHintTimer) {
+        g.sealedHintTimer = state.time + 2.5;
+        const remaining = state.altars.length - litCount;
+        setStatus(`Exit door is sealed! Ignite ${remaining} more altar${remaining === 1 ? "" : "s"}.`, 2.6);
       }
-      state.mode = "levelclear";
-      ui.levelClearTitle.textContent = `FLOOR ${state.floor} CLEARED`;
-      ui.levelClearDesc.textContent = `Score: ${state.score} — The catacomb grows colder below...`;
-      setOverlay("levelclear");
     }
+  }
+
+  function completeLevel() {
+    if (state.mode !== "playing") return;
+    const p = state.player;
+    state.score += 300 + Math.round(p.wax * 2);
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+      localStorage.setItem(BEST_SCORE_KEY, String(state.bestScore));
+    }
+    state.keys.clear();
+    ui.fuelAlert.classList.remove("is-visible");
+    ui.vignette.classList.remove("is-fuel-critical", "is-danger");
+    AudioSys.playGateOpen();
+    state.mode = "levelclear";
+    ui.levelClearTitle.textContent = `FLOOR ${state.floor} CLEARED`;
+    ui.levelClearDesc.textContent = `Score: ${state.score} — The catacomb grows colder below...`;
+    updateHUD();
+    setOverlay("levelclear");
   }
 
   function updateEffects(dt) {
@@ -1146,35 +1172,86 @@
 
   function drawExitGate() {
     const g = state.exitGate;
-    const x = g.x - 18;
-    const y = g.y - 20;
+    const w = g.width || 36;
+    const h = g.height || 40;
+    const x = Math.round(g.x - w / 2);
+    const y = Math.round(g.y - h / 2);
+    const pulse = 0.72 + Math.sin(state.time * 4.5) * 0.22;
 
     ctx.save();
-    ctx.fillStyle = g.open ? "#2c3d2d" : "#1f1821";
-    ctx.fillRect(x, y, 36, 40);
+
+    // Eerie ground halo spilling out from the exit doorway
+    const spillColor = g.open
+      ? `rgba(110, 255, 165, ${0.28 * pulse})`
+      : `rgba(195, 70, 55, ${0.18 * pulse})`;
+    const spill = ctx.createRadialGradient(g.x, g.y + 4, 4, g.x, g.y + 4, g.open ? 44 : 28);
+    spill.addColorStop(0, spillColor);
+    spill.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = spill;
+    ctx.beginPath();
+    ctx.arc(g.x, g.y + 4, g.open ? 44 : 28, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer gothic stone archway frame
+    ctx.fillStyle = "#16111b";
+    ctx.fillRect(x - 4, y - 4, w + 8, h + 6);
+    ctx.fillStyle = "#33293a";
+    ctx.fillRect(x - 3, y - 3, w + 6, h + 4);
+
+    // Carved keystone at top center of arch
+    ctx.fillStyle = "#4d3f54";
+    ctx.fillRect(g.x - 5, y - 5, 10, 5);
+
+    // Door interior
+    ctx.fillStyle = g.open ? "#10281d" : "#120d15";
+    ctx.fillRect(x + 2, y + 2, w - 4, h - 3);
 
     if (g.open) {
-      const pulse = 0.75 + Math.sin(state.time * 5) * 0.2;
-      const grad = ctx.createRadialGradient(g.x, g.y, 4, g.x, g.y, 26);
-      grad.addColorStop(0, `rgba(170, 255, 195, ${pulse})`);
-      grad.addColorStop(1, "rgba(40, 140, 80, 0.15)");
+      // Glowing portal mist swirling inside the open doorway
+      const grad = ctx.createRadialGradient(g.x, g.y, 2, g.x, g.y, 24);
+      grad.addColorStop(0, `rgba(215, 255, 225, ${0.95 * pulse})`);
+      grad.addColorStop(0.55, `rgba(80, 220, 140, ${0.62 * pulse})`);
+      grad.addColorStop(1, "rgba(18, 65, 42, 0.2)");
       ctx.fillStyle = grad;
-      ctx.fillRect(x + 3, y + 3, 30, 34);
+      ctx.fillRect(x + 2, y + 2, w - 4, h - 3);
+
+      // Drifting eerie runes/wisps inside doorway
+      ctx.fillStyle = `rgba(220, 255, 230, ${0.75 * pulse})`;
+      for (let i = 0; i < 3; i++) {
+        const rx = g.x + Math.sin(state.time * 2.5 + i * 2.1) * 8;
+        const ry = y + 32 - (((state.time * 18 + i * 11) % 28));
+        ctx.fillRect(Math.round(rx), Math.round(ry), 2, 2);
+      }
     } else {
-      ctx.strokeStyle = "#5c5163";
+      // Heavy wrought-iron prison bars
+      ctx.strokeStyle = "#5c5061";
       ctx.lineWidth = 3;
       for (let i = 0; i < 4; i++) {
-        const bx = x + 7 + i * 7;
+        const bx = x + 7 + i * 7.2;
         ctx.beginPath();
         ctx.moveTo(bx, y + 2);
-        ctx.lineTo(bx, y + 38);
+        ctx.lineTo(bx, y + h - 1);
         ctx.stroke();
       }
+      // Crossbar
+      ctx.strokeStyle = "#463a49";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x + 2, g.y + 3);
+      ctx.lineTo(x + w - 2, g.y + 3);
+      ctx.stroke();
+
+      // Glowing crimson lock seal hinting it can be unsealed
+      ctx.fillStyle = `rgba(225, 72, 58, ${0.75 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y + 3, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    ctx.strokeStyle = g.open ? "#7effa6" : "#6c594f";
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(x, y, 36, 40);
+    // Arch border glow
+    ctx.strokeStyle = g.open ? "#86ffb0" : "#6c534c";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 1);
     ctx.restore();
   }
 
