@@ -50,12 +50,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 8px 14px;
-  background: rgba(12, 10, 17, 0.85);
-  border: 1px solid var(--border-dim);
+  gap: 12px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(16, 12, 22, 0.92) 0%, rgba(10, 8, 14, 0.94) 100%);
+  border: 1px solid rgba(255, 174, 66, 0.22);
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 220, 175, 0.06);
 }
 
 .hud-group {
@@ -65,18 +67,26 @@ body {
   white-space: nowrap;
 }
 
+.hud-pill {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 190, 110, 0.12);
+}
+
 .hud-label {
-  font-size: 0.68rem;
-  letter-spacing: 0.14em;
-  color: var(--text-muted);
+  font-size: 0.65rem;
+  letter-spacing: 0.15em;
+  color: #a99b8c;
   font-weight: 700;
 }
 
 .hud-value {
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   font-weight: 700;
   color: var(--amber-hot);
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 10px rgba(255, 165, 65, 0.22);
 }
 
 .hud-wax {
@@ -166,6 +176,45 @@ body {
 
 .hud-timer.is-hidden {
   display: none;
+}
+
+.hud-timer {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(130, 180, 220, 0.18);
+}
+
+.timer-meter {
+  width: 68px;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(130, 185, 225, 0.3);
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.timer-meter-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4b8ec4 0%, #8ed1ff 100%);
+  box-shadow: 0 0 8px rgba(130, 200, 255, 0.55);
+}
+
+.hud-timer.is-urgent {
+  border-color: rgba(255, 80, 80, 0.6);
+  background: rgba(65, 14, 14, 0.45);
+}
+
+.hud-timer.is-urgent .timer-meter {
+  border-color: rgba(255, 80, 80, 0.7);
+}
+
+.hud-timer.is-urgent .timer-meter-fill {
+  background: linear-gradient(90deg, #8b1111 0%, #ff5a4a 100%);
+  box-shadow: 0 0 10px rgba(255, 70, 70, 0.85);
 }
 
 .hud-timer.is-urgent #hud-timer {

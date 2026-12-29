@@ -30,6 +30,8 @@
     fuelWarning: document.getElementById("hud-fuel-warning"),
     fuelAlert: document.getElementById("fuel-alert"),
     timerGroup: document.getElementById("hud-timer-group"),
+    timerBarWrap: document.getElementById("timer-bar-wrap"),
+    timerBar: document.getElementById("hud-timer-bar"),
     timer: document.getElementById("hud-timer"),
     altars: document.getElementById("hud-altars"),
     score: document.getElementById("hud-score"),
@@ -451,7 +453,7 @@
     const isCritical = state.mode === "playing" && exactPct > 0 && exactPct <= 15;
     const isLow = exactPct > 15 && exactPct <= 25;
 
-    ui.floor.textContent = String(state.floor);
+    ui.floor.textContent = `${state.floor} / ${TOTAL_LEVELS}`;
     ui.waxPct.textContent = `${displayPct}%`;
     ui.waxBar.style.width = `${exactPct.toFixed(2)}%`;
     ui.waxBarWrap.setAttribute("aria-valuenow", String(displayPct));
@@ -478,8 +480,13 @@
     const hasTimer = typeof state.levelTimeRemaining === "number";
     ui.timerGroup.classList.toggle("is-hidden", !hasTimer);
     if (hasTimer) {
+      const limit = LEVEL_TIME_LIMITS[state.floor] || 90;
       const rem = Math.max(0, state.levelTimeRemaining);
+      const timerPct = clamp((rem / limit) * 100, 0, 100);
       ui.timer.textContent = formatTime(Math.ceil(rem));
+      ui.timerBar.style.width = `${timerPct.toFixed(2)}%`;
+      ui.timerBarWrap.setAttribute("aria-valuemax", String(limit));
+      ui.timerBarWrap.setAttribute("aria-valuenow", String(Math.ceil(rem)));
       ui.timerGroup.classList.toggle("is-urgent", rem <= 15);
     } else {
       ui.timerGroup.classList.remove("is-urgent");
