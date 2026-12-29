@@ -443,44 +443,139 @@
   // ---------------------------------------------------------------------------
   // Collision & Line of Sight
   // ---------------------------------------------------------------------------
-  function resolveWallCollision(entity) {
+  function resolveCircleVsRect(entity, rx, ry, rw, rh) {
     const r = entity.radius;
-    // Clamp inside outer maze boundaries
-    entity.x = clamp(entity.x, r, WORLD_W - r);
-    entity.y = clamp(entity.y, r, WORLD_H - r);
+    const closestX = clamp(entity.x, rx, rx + rw);
+    const closestY = clamp(entity.y, ry, ry + rh);
+    let dx = entity.x - closestX;
+    let dy = entity.y - closestY;
+    const dSq = dx * dx + dy * dy;
 
-    const minCol = Math.floor((entity.x - r) / TILE_SIZE) - 1;
-    const maxCol = Math.floor((entity.x + r) / TILE_SIZE) + 1;
-    const minRow = Math.floor((entity.y - r) / TILE_SIZE) - 1;
-    const maxRow = Math.floor((entity.y + r) / TILE_SIZE) + 1;
+    if (dSq >= r * r) return false;
 
-    for (let row = minRow; row <= maxRow; row++) {
-      for (let col = minCol; col <= maxCol; col++) {
-        if (!isWallTile(col, row)) continue;
-        const rx = col * TILE_SIZE;
-        const ry = row * TILE_SIZE;
-        const closestX = clamp(entity.x, rx, rx + TILE_SIZE);
-        const closestY = clamp(entity.y, ry, ry + TILE_SIZE);
-        const dx = entity.x - closestX;
-        const dy = entity.y - closestY;
-        const dSq = dx * dx + dy * dy;
+    let nx = 0;
+    let ny = 0;
+    let overlap = 0;
 
-        if (dSq < r * r) {
-          const d = Math.sqrt(dSq);
-          if (d > 0.0001) {
-            const overlap = r - d;
-            entity.x += (dx / d) * overlap;
-            entity.y += (dy / d) * overlap;
-          } else {
-            entity.x += r;
-          }
-        }
+    if (dSq > 0.000001) {
+      const d = Math.sqrt(dSq);
+      nx = dx / d;
+      ny = dy / d;
+      overlap = r - d;
+    } else {
+      // Center is strictly inside the rect: push out along the shallowest axis
+      const distLeft = entity.x - rx;
+      const distRight = rx + rw - entity.x;
+      const distTop = entity.y - ry;
+      const distBottom = ry + rh - entity.y;
+      const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+
+      if (minDist === distLeft) {
+        nx = -1;
+        overlap = distLeft + r;
+      } else if (minDist === distRight) {
+        nx = 1;
+        overlap = distRight + r;
+      } else if (minDist === distTop) {
+        ny = -1;
+        overlap = distTop + r;
+      } else {
+        ny = 1;
+        overlap = distBottom + r;
       }
     }
 
-    // Final safety clamp within playable world canvas bounds
-    entity.x = clamp(entity.x, r, WORLD_W - r);
-    entity.y = clamp(entity.y, r, WORLD_H - r);
+    entity.x += nx * overlap;
+    entity.y += ny * overlap;
+
+    // Remove only the velocity component pointing into the wall so sliding stays smooth
+    if (typeof entity.vx === "number" && typeof entity.vy === "number") {
+      const vn = entity.vx * nx + entity.vy * ny;
+      if (vn < 0) {
+        entity.vx -= vn * nx;
+        entity.vy -= vn * ny;
+      }
+    }
+    return true;
+  }
+
+  function resolveCircleVsCircle(entity, ox, oy, oRadius) {
+    const minSep = entity.radius + oRadius;
+    const dx = entity.x - ox;
+    const dy = entity.y - oy;
+    const dSq = dx * dx + dy * dy;
+    if (dSq >= minSep * minSep) return false;
+
+    const d = Math.sqrt(dSq);
+    const nx = d > 0.0001 ? dx / d : 1;
+    const ny = d > 0.0001 ? dy / d : 0;
+    const overlap = minSep - d;
+
+    entity.x += nx * overlap;
+    entity.y += ny * overlap;
+
+    if (typeof entity.vx === "number" && typeof entity.vy === "number") {
+      const vn = entity.vx * nx + entity.vy * ny;
+      if (vn < 0) {
+        entity.vx -= vn * nx;
+        entity.vy -= vn * ny;
+      }
+    }
+    return true;
+  }
+
+  function resolveWallCollision(entity) {
+    const r = entity.radius;
+
+    // Multiple passes ensure clean corner separation when touching two walls at once
+    for (let pass = 0; pass < 2; pass++) {
+      // Clamp inside outer maze/canvas boundaries
+      if (entity.x < r) {
+        entity.x = r;
+        if (entity.vx < 0) entity.vx = 0;
+      } else if (entity.x > WORLD_W - r) {
+        entity.x = WORLD_W - r;
+        if (entity.vx > 0) entity.vx = 0;
+      }
+      if (entity.y < r) {
+        entity.y = r;
+        if (entity.vy < 0) entity.vy = 0;
+      } else if (entity.y > WORLD_H - r) {
+        entity.y = WORLD_H - r;
+        if (entity.vy > 0) entity.vy = 0;
+      }
+
+      const minCol = Math.floor((entity.x - r) / TILE_SIZE) - 1;
+      const maxCol = Math.floor((entity.x + r) / TILE_SIZE) + 1;
+      const minRow = Math.floor((entity.y - r) / TILE_SIZE) - 1;
+      const maxRow = Math.floor((entity.y + r) / TILE_SIZE) + 1;
+
+      for (let row = minRow; row <= maxRow; row++) {
+        for (let col = minCol; col <= maxCol; col++) {
+          if (!isWallTile(col, row)) continue;
+          resolveCircleVsRect(entity, col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        }
+      }
+
+      // Treat stone altar braziers as solid circular obstacles (lightable within reach)
+      for (const altar of state.altars) {
+        resolveCircleVsCircle(entity, altar.x, altar.y, 11);
+      }
+    }
+  }
+
+  // Sub-stepped movement prevents tunneling through narrow walls in any direction
+  function moveWithCollision(entity, dx, dy) {
+    const maxMove = Math.max(Math.abs(dx), Math.abs(dy));
+    const steps = Math.max(1, Math.ceil(maxMove / 4));
+    const stepX = dx / steps;
+    const stepY = dy / steps;
+
+    for (let i = 0; i < steps; i++) {
+      entity.x += stepX;
+      entity.y += stepY;
+      resolveWallCollision(entity);
+    }
   }
 
   function hasLineOfSight(x1, y1, x2, y2) {
@@ -632,19 +727,7 @@
     if (!moving && Math.abs(p.vx) < 0.5) p.vx = 0;
     if (!moving && Math.abs(p.vy) < 0.5) p.vy = 0;
 
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    resolveWallCollision(p);
-
-    // Keep player sprite fully inside the canvas boundaries and stop outward velocity
-    const minX = p.radius;
-    const maxX = WORLD_W - p.radius;
-    const minY = p.radius;
-    const maxY = WORLD_H - p.radius;
-    if (p.x <= minX && p.vx < 0) p.vx = 0;
-    if (p.x >= maxX && p.vx > 0) p.vx = 0;
-    if (p.y <= minY && p.vy < 0) p.vy = 0;
-    if (p.y >= maxY && p.vy > 0) p.vy = 0;
+    moveWithCollision(p, p.vx * dt, p.vy * dt);
 
     if (moving) {
       p.walkCycle += dt * (p.sprinting ? 14 : 9);
@@ -705,11 +788,9 @@
 
     if (s.stunTimer > 0) {
       s.stunTimer -= dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
+      moveWithCollision(s, s.vx * dt, s.vy * dt);
       s.vx *= Math.pow(0.08, dt);
       s.vy *= Math.pow(0.08, dt);
-      resolveWallCollision(s);
       s.chasing = false;
       return;
     }
@@ -743,11 +824,7 @@
 
     s.vx = Math.cos(angle) * speed;
     s.vy = Math.sin(angle) * speed;
-    s.x += s.vx * dt;
-    s.y += s.vy * dt;
-
-    // Gentle wall sliding around corners
-    resolveWallCollision(s);
+    moveWithCollision(s, s.vx * dt, s.vy * dt);
 
     // Subtle repulsion from lit altar braziers
     for (const altar of state.altars) {
