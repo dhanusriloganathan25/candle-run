@@ -191,18 +191,19 @@
       "#.#S.#...#.....#...#",
       "####################",
     ],
+    // Level 2: Complex narrow labyrinth with extra dead ends, 4 altars, and darker atmosphere
     [
       "####################",
-      "#P...#...W...#....E#",
-      "#.###.###.###.###.##",
-      "#...#..A#...#A..#..#",
-      "###.#.#.###.###.#.##",
-      "#W..#.#...W...#.#..#",
-      "#.##.##.#####.#.##.#",
-      "#.#...#.#...#.#....#",
-      "#.#.###.#.A.#.###.##",
-      "#.#..W..#...#..S#A.#",
-      "#...###...#...#....#",
+      "#P.#...#..W.#.#...E#",
+      "#..#.#.##.#.#.#.##.#",
+      "##.#.#..#.#A#.#..#.#",
+      "#W.#.##.#.#.#.##.#.#",
+      "#..#..#...#W..#..#.#",
+      "#.###.###.#.#.##.#.#",
+      "#.#A..#...#.#..#...#",
+      "#.#.#.#.#.#.##.###.#",
+      "#...#...#.#..A..S.A#",
+      "##.###.##.#####..#.#",
       "####################",
     ],
     [
@@ -1102,12 +1103,13 @@
         const d = state.floorDetails[r][c];
 
         if (state.grid[r][c] === "#") {
-          // Deep stone wall base
-          ctx.fillStyle = "#16121d";
+          // Deep stone wall base (cooler & darker on deeper levels)
+          const deeper = state.floor >= 2;
+          ctx.fillStyle = deeper ? "#110f1a" : "#16121d";
           ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
 
           // Upper stone face (staggered brick look)
-          ctx.fillStyle = "#231e2c";
+          ctx.fillStyle = deeper ? "#1a1727" : "#231e2c";
           ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 8);
 
           // Staggered masonry block highlights
@@ -1672,24 +1674,25 @@
     const fuelCurve = Math.pow(waxRatio, 0.85);
     const flickerMod = candle.flicker.wave * (3 + waxRatio * 3.5);
 
-    // Visible light radius shrinks smoothly as candle fuel decreases (235px -> 26px -> 0px)
-    const minRadius = waxRatio > 0 ? 26 : 0;
-    const maxRadius = 235;
+    // Visible light radius shrinks with candle fuel and tightens slightly on deeper floors
+    const minRadius = waxRatio > 0 ? (state.floor >= 2 ? 22 : 26) : 0;
+    const maxRadius = state.floor === 1 ? 235 : state.floor === 2 ? 205 : 185;
     const candleRadius =
       waxRatio <= 0
         ? 0
         : clamp(
             (minRadius + fuelCurve * (maxRadius - minRadius)) * (0.94 + candle.flicker.sizeScale * 0.08) + flickerMod,
-            18,
+            16,
             260
           );
 
-    // 1. Fill offscreen canvas with deep darkness covering the entire maze
+    // 1. Fill offscreen canvas with deep darkness covering the entire maze (denser on Level 2+)
     lightCtx.globalCompositeOperation = "source-over";
     lightCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+    const floorDarkBoost = Math.min(0.035, (state.floor - 1) * 0.02);
     const darknessAlpha =
-      state.mode === "menu" ? 0.86 : clamp(0.94 + (1 - waxRatio) * 0.055, 0.94, 0.995);
-    lightCtx.fillStyle = `rgba(3, 2, 6, ${darknessAlpha})`;
+      state.mode === "menu" ? 0.86 : clamp(0.94 + floorDarkBoost + (1 - waxRatio) * 0.055, 0.94, 0.996);
+    lightCtx.fillStyle = state.floor >= 2 ? `rgba(2, 2, 7, ${darknessAlpha})` : `rgba(3, 2, 6, ${darknessAlpha})`;
     lightCtx.fillRect(0, 0, WORLD_W, WORLD_H);
 
     // 2. Carve out radial lights with destination-out
