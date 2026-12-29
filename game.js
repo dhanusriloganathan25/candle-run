@@ -453,49 +453,104 @@
     });
   }
 
+  // Cached last HUD strings/flags to avoid redundant DOM writes each frame
+  const hudCache = {
+    floor: "",
+    waxPct: "",
+    waxWidth: "",
+    waxState: "",
+    altars: "",
+    score: "",
+    timerText: "",
+    timerWidth: "",
+    timerUrgent: null,
+    hasTimer: null,
+    critical: null,
+  };
+
   function updateHUD() {
     const litCount = state.altars.filter((a) => a.lit).length;
     const exactPct = clamp((state.player.wax / state.player.maxWax) * 100, 0, 100);
     const displayPct = Math.round(exactPct);
     const isCritical = state.mode === "playing" && exactPct > 0 && exactPct <= 15;
     const isLow = exactPct > 15 && exactPct <= 25;
+    const waxState = exactPct <= 15 ? "crit" : isLow ? "low" : "ok";
 
-    ui.floor.textContent = `${state.floor} / ${TOTAL_LEVELS}`;
-    ui.waxPct.textContent = `${displayPct}%`;
-    ui.waxBar.style.width = `${exactPct.toFixed(2)}%`;
-    ui.waxBarWrap.setAttribute("aria-valuenow", String(displayPct));
-
-    ui.waxBar.classList.toggle("is-low", isLow);
-    ui.waxBar.classList.toggle("is-critical", exactPct <= 15);
-    ui.waxGroup.classList.toggle("is-low", isLow);
-    ui.waxGroup.classList.toggle("is-critical", exactPct <= 15);
-
-    if (exactPct <= 15) {
-      ui.fuelWarning.textContent = "CRITICAL";
-    } else if (isLow) {
-      ui.fuelWarning.textContent = "LOW";
-    } else {
-      ui.fuelWarning.textContent = "";
+    const floorText = `${state.floor} / ${TOTAL_LEVELS}`;
+    if (hudCache.floor !== floorText) {
+      hudCache.floor = floorText;
+      ui.floor.textContent = floorText;
     }
 
-    ui.fuelAlert.classList.toggle("is-visible", isCritical);
-    ui.vignette.classList.toggle("is-fuel-critical", isCritical);
+    const waxPctText = `${displayPct}%`;
+    if (hudCache.waxPct !== waxPctText) {
+      hudCache.waxPct = waxPctText;
+      ui.waxPct.textContent = waxPctText;
+      ui.waxBarWrap.setAttribute("aria-valuenow", String(displayPct));
+    }
 
-    ui.altars.textContent = `${litCount} / ${state.altars.length}`;
-    ui.score.textContent = String(state.score);
+    const waxWidth = `${exactPct.toFixed(1)}%`;
+    if (hudCache.waxWidth !== waxWidth) {
+      hudCache.waxWidth = waxWidth;
+      ui.waxBar.style.width = waxWidth;
+    }
+
+    if (hudCache.waxState !== waxState) {
+      hudCache.waxState = waxState;
+      ui.waxBar.classList.toggle("is-low", isLow);
+      ui.waxBar.classList.toggle("is-critical", exactPct <= 15);
+      ui.waxGroup.classList.toggle("is-low", isLow);
+      ui.waxGroup.classList.toggle("is-critical", exactPct <= 15);
+      ui.fuelWarning.textContent = exactPct <= 15 ? "CRITICAL" : isLow ? "LOW" : "";
+    }
+
+    if (hudCache.critical !== isCritical) {
+      hudCache.critical = isCritical;
+      ui.fuelAlert.classList.toggle("is-visible", isCritical);
+      ui.vignette.classList.toggle("is-fuel-critical", isCritical);
+    }
+
+    const altarsText = `${litCount} / ${state.altars.length}`;
+    if (hudCache.altars !== altarsText) {
+      hudCache.altars = altarsText;
+      ui.altars.textContent = altarsText;
+    }
+
+    const scoreText = String(state.score);
+    if (hudCache.score !== scoreText) {
+      hudCache.score = scoreText;
+      ui.score.textContent = scoreText;
+    }
 
     const hasTimer = typeof state.levelTimeRemaining === "number";
-    ui.timerGroup.classList.toggle("is-hidden", !hasTimer);
+    if (hudCache.hasTimer !== hasTimer) {
+      hudCache.hasTimer = hasTimer;
+      ui.timerGroup.classList.toggle("is-hidden", !hasTimer);
+    }
     if (hasTimer) {
       const limit = LEVEL_TIME_LIMITS[state.floor] || 90;
       const rem = Math.max(0, state.levelTimeRemaining);
-      const timerPct = clamp((rem / limit) * 100, 0, 100);
-      ui.timer.textContent = formatTime(Math.ceil(rem));
-      ui.timerBar.style.width = `${timerPct.toFixed(2)}%`;
-      ui.timerBarWrap.setAttribute("aria-valuemax", String(limit));
-      ui.timerBarWrap.setAttribute("aria-valuenow", String(Math.ceil(rem)));
-      ui.timerGroup.classList.toggle("is-urgent", rem <= 15);
-    } else {
+      const timerSec = Math.ceil(rem);
+      const timerText = formatTime(timerSec);
+      const timerWidth = `${clamp((rem / limit) * 100, 0, 100).toFixed(1)}%`;
+      const isUrgent = rem <= 15;
+
+      if (hudCache.timerText !== timerText) {
+        hudCache.timerText = timerText;
+        ui.timer.textContent = timerText;
+        ui.timerBarWrap.setAttribute("aria-valuemax", String(limit));
+        ui.timerBarWrap.setAttribute("aria-valuenow", String(timerSec));
+      }
+      if (hudCache.timerWidth !== timerWidth) {
+        hudCache.timerWidth = timerWidth;
+        ui.timerBar.style.width = timerWidth;
+      }
+      if (hudCache.timerUrgent !== isUrgent) {
+        hudCache.timerUrgent = isUrgent;
+        ui.timerGroup.classList.toggle("is-urgent", isUrgent);
+      }
+    } else if (hudCache.timerUrgent) {
+      hudCache.timerUrgent = false;
       ui.timerGroup.classList.remove("is-urgent");
     }
   }

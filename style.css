@@ -264,6 +264,7 @@ body {
     0 24px 70px rgba(0, 0, 0, 0.85),
     0 0 40px rgba(226, 88, 34, 0.08);
   background: #040307;
+  contain: layout paint;
 }
 
 #game-canvas {
@@ -272,6 +273,7 @@ body {
   display: block;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  will-change: transform;
 }
 
 .screen-vignette {
@@ -350,6 +352,12 @@ body {
   box-shadow:
     0 20px 60px rgba(0, 0, 0, 0.8),
     0 0 36px rgba(255, 140, 40, 0.1);
+  transform: translateY(8px) scale(0.97);
+  transition: transform 0.22s ease;
+}
+
+.overlay.is-visible .overlay-card {
+  transform: translateY(0) scale(1);
 }
 
 .overlay-card.compact {
@@ -523,5 +531,15 @@ kbd {
   }
   .controls-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
