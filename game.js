@@ -758,11 +758,10 @@
       }
     }
 
-    // Candle embers
-    const candleX = p.x + p.facing * 11 + p.flameLagX;
-    const candleY = p.y - 12 + p.flameLagY;
+    // Candle embers spawn right from the attached flame tip
+    const candleAnchor = getCandleAnchor();
     if (Math.random() < (p.sprinting ? 0.55 : 0.24)) {
-      spawnEmber(candleX, candleY, p.wax < 25 ? "#ff6833" : "#ffc55a", 16, 0.45, 1.8);
+      spawnEmber(candleAnchor.flameX, candleAnchor.flameY - 2, p.wax < 25 ? "#ff6833" : "#ffc55a", 16, 0.45, 1.8);
     }
 
     if (p.wax <= 0) {
@@ -1305,11 +1304,93 @@
     "..............",
   ];
 
+  // Shared anchor so the candle, flame, embers, and light always follow the player
+  function getCandleAnchor() {
+    const p = state.player;
+    const bobY = p.moving
+      ? Math.round(Math.abs(Math.sin(p.walkCycle * 2)) * -1.5)
+      : Math.round(Math.sin(state.time * 2.4) * 0.6);
+    const holderX = Math.round(p.x + p.facing * 10);
+    const holderY = Math.round(p.y + bobY - 1);
+    const waxRatio = clamp(p.wax / p.maxWax, 0, 1);
+    const candleHeight = Math.max(4, Math.round(4 + waxRatio * 6)); // melts down with wax
+    const wickX = holderX;
+    const wickY = holderY - candleHeight - 2;
+    const sway = Math.sin(state.time * 16) * 0.8 + Math.sin(state.time * 29) * 0.5;
+    const flameX = wickX + p.flameLagX * 0.55 + sway;
+    const flameY = wickY - 4 + p.flameLagY * 0.45;
+    return { bobY, holderX, holderY, waxRatio, candleHeight, wickX, wickY, flameX, flameY };
+  }
+
+  function drawPlayerCandle(anchor) {
+    const { holderX, holderY, waxRatio, candleHeight, wickX, wickY, flameX, flameY } = anchor;
+    const fx = Math.round(flameX);
+    const fy = Math.round(flameY);
+    const tall = waxRatio > 0.35;
+    const sputter = waxRatio < 0.25 ? Math.sin(state.time * 42) * 1.4 : 0;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // Brass drip saucer / holder
+    ctx.fillStyle = "#5a3d1f";
+    ctx.fillRect(holderX - 4, holderY, 8, 2);
+    ctx.fillStyle = "#d9a441";
+    ctx.fillRect(holderX - 3, holderY - 1, 6, 2);
+
+    // Cream wax body (shortens as wax drains)
+    ctx.fillStyle = "#d4be98";
+    ctx.fillRect(holderX - 2, holderY - candleHeight, 4, candleHeight);
+    ctx.fillStyle = "#f7ecd5";
+    ctx.fillRect(holderX - 2, holderY - candleHeight, 2, candleHeight);
+
+    // Subtle animated melted wax drip on the side
+    const dripY = Math.floor((state.time * 3.2) % Math.max(2, candleHeight));
+    ctx.fillStyle = "#fff6e3";
+    ctx.fillRect(holderX + 1, holderY - candleHeight + dripY, 1, 2);
+
+    // Dark wick
+    ctx.fillStyle = "#1c1310";
+    ctx.fillRect(wickX - 1, wickY + 1, 2, 2);
+
+    // Soft local light halo around the flame
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const haloRadius = 18 + waxRatio * 14 + sputter * 2;
+    const halo = ctx.createRadialGradient(flameX, flameY, 1, flameX, flameY, haloRadius);
+    halo.addColorStop(0, "rgba(255, 225, 145, 0.55)");
+    halo.addColorStop(0.45, waxRatio < 0.25 ? "rgba(255, 90, 35, 0.28)" : "rgba(255, 155, 50, 0.26)");
+    halo.addColorStop(1, "rgba(255, 110, 20, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(flameX, flameY, haloRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Animated layered pixel-art flame
+    const tipOffset = Math.round(Math.sin(state.time * 22) * 1.1);
+    ctx.fillStyle = waxRatio < 0.25 ? "#d93b1a" : "#ff6f1c";
+    ctx.fillRect(fx - 3, fy - (tall ? 2 : 1), 6, tall ? 6 : 4);
+    ctx.fillRect(fx - 2, fy - (tall ? 4 : 2), 4, tall ? 3 : 2);
+    ctx.fillRect(fx - 1 + tipOffset, fy - (tall ? 6 : 4), 2, 2);
+
+    // Bright golden mid-flame
+    ctx.fillStyle = "#ffca4b";
+    ctx.fillRect(fx - 2, fy - 1, 4, tall ? 4 : 3);
+    ctx.fillRect(fx - 1 + Math.round(tipOffset * 0.5), fy - (tall ? 3 : 2), 2, 2);
+
+    // Hot cream-white inner core
+    ctx.fillStyle = "#fff8cf";
+    ctx.fillRect(fx - 1, fy, 2, 3);
+
+    ctx.restore();
+  }
+
   function drawPlayer() {
     const p = state.player;
     const pixelScale = 2; // 14x18 -> 28x36 crisp pixel-art explorer
     const stepFrame = p.moving && Math.sin(p.walkCycle) > 0 ? EXPLORER_FRAME_B : EXPLORER_FRAME_A;
-    const bobY = p.moving ? Math.round(Math.abs(Math.sin(p.walkCycle * 2)) * -1.5) : Math.round(Math.sin(state.time * 2.4) * 0.6);
+    const anchor = getCandleAnchor();
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -1324,7 +1405,7 @@
     ctx.save();
     ctx.scale(p.facing, 1);
     const drawX = -Math.floor((14 * pixelScale) / 2);
-    const drawY = -Math.floor((18 * pixelScale) / 2) - 4 + bobY;
+    const drawY = -Math.floor((18 * pixelScale) / 2) - 4 + anchor.bobY;
 
     for (let row = 0; row < stepFrame.length; row++) {
       const line = stepFrame[row];
@@ -1337,28 +1418,10 @@
       }
     }
     ctx.restore();
-
-    // Animated pixel-art candle flame held in explorer's extended hand
-    const waxRatio = clamp(p.wax / 100, 0, 1);
-    const flickerX = Math.round((Math.random() - 0.5) * 1.6);
-    const flameX = Math.round(p.facing * 9 + p.flameLagX * 0.55) + flickerX;
-    const flameY = -8 + bobY + Math.round(p.flameLagY * 0.45);
-    const tallFlame = waxRatio > 0.35;
-
-    // Wick
-    ctx.fillStyle = "#1c1310";
-    ctx.fillRect(Math.round(p.facing * 9) - 1, -4 + bobY, 2, 2);
-
-    // Outer orange pixel flame
-    ctx.fillStyle = waxRatio < 0.25 ? "#e24a1b" : "#ff8524";
-    ctx.fillRect(flameX - 3, flameY - (tallFlame ? 3 : 1), 6, tallFlame ? 7 : 5);
-    ctx.fillRect(flameX - 1, flameY - (tallFlame ? 6 : 3), 2, tallFlame ? 4 : 3);
-
-    // Inner bright yellow/white pixel core
-    ctx.fillStyle = "#fff1b5";
-    ctx.fillRect(flameX - 1, flameY - 1, 2, 4);
-
     ctx.restore();
+
+    // Draw attached glowing candle & animated flame in world space
+    drawPlayerCandle(anchor);
   }
 
   function drawParticlesAndWaves() {
@@ -1427,9 +1490,10 @@
       lightCtx.fill();
     }
 
-    // Player candle light (aligned with explorer's raised candle hand)
-    const lightX = p.x + p.facing * 9 + p.flameLagX * 0.55;
-    const lightY = p.y - 8 + p.flameLagY * 0.45;
+    // Player candle light (exact shared anchor with the carried flame)
+    const candle = getCandleAnchor();
+    const lightX = candle.flameX;
+    const lightY = candle.flameY;
     punchLight(lightX, lightY, candleRadius, 0.45, 1);
 
     // Flare burst light
