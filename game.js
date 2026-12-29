@@ -20,6 +20,12 @@
   lightCanvas.height = WORLD_H;
   const lightCtx = lightCanvas.getContext("2d");
 
+  // Offscreen static maze cache (rebuilt once per floor instead of 240 tiles every frame)
+  const worldCanvas = document.createElement("canvas");
+  worldCanvas.width = WORLD_W;
+  worldCanvas.height = WORLD_H;
+  const worldCtx = worldCanvas.getContext("2d");
+
   // DOM References
   const ui = {
     floor: document.getElementById("hud-floor"),
@@ -341,6 +347,7 @@
     elapsedTime: 0,
     floorStartTime: 0,
     levelTimeRemaining: null,
+    floorFade: 0,
     lowWaxWarned: false,
     shake: 0,
     flareWave: null,
@@ -585,6 +592,12 @@
         trembleY: 0,
       });
     }
+
+    // Pre-render the static stone maze onto an offscreen canvas for smooth 60fps performance
+    bakeWorldCanvas();
+
+    // Smooth atmospheric fade-in when entering a floor
+    state.floorFade = 0.85;
 
     // Reset per-floor completion timer, low-fuel warning flag, and fixed countdown limit (Level 2 = 90s)
     state.floorStartTime = state.elapsedTime;
@@ -1337,6 +1350,10 @@
       state.shake = Math.max(0, state.shake - dt * 28);
     }
 
+    if (state.floorFade > 0) {
+      state.floorFade = Math.max(0, state.floorFade - dt * 1.45);
+    }
+
     if (state.statusTimer > 0) {
       state.statusTimer -= dt;
       if (state.statusTimer <= 0 && state.mode === "playing") {
@@ -1435,7 +1452,10 @@
   // ---------------------------------------------------------------------------
   // Rendering System
   // ---------------------------------------------------------------------------
-  function drawWorld() {
+  function bakeWorldCanvas() {
+    worldCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+    const deeper = state.floor >= 2;
+
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const x = c * TILE_SIZE;
@@ -1444,86 +1464,85 @@
 
         if (state.grid[r][c] === "#") {
           // Deep stone wall base (cooler & darker on deeper levels)
-          const deeper = state.floor >= 2;
-          ctx.fillStyle = deeper ? "#110f1a" : "#16121d";
-          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+          worldCtx.fillStyle = deeper ? "#110f1a" : "#16121d";
+          worldCtx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
 
           // Upper stone face (staggered brick look)
-          ctx.fillStyle = deeper ? "#1a1727" : "#231e2c";
-          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 8);
+          worldCtx.fillStyle = deeper ? "#1a1727" : "#231e2c";
+          worldCtx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 8);
 
           // Staggered masonry block highlights
           const brickShift = (r % 2) * 12;
-          ctx.fillStyle = "rgba(255, 220, 175, 0.05)";
-          ctx.fillRect(x + 3, y + 3, TILE_SIZE - 6, 3);
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(x + 2, y + 18);
-          ctx.lineTo(x + TILE_SIZE - 2, y + 18);
-          ctx.moveTo(x + 2, y + 31);
-          ctx.lineTo(x + TILE_SIZE - 2, y + 31);
-          ctx.moveTo(x + 14 + (brickShift % 16), y + 2);
-          ctx.lineTo(x + 14 + (brickShift % 16), y + 18);
-          ctx.moveTo(x + 28 - (brickShift % 10), y + 18);
-          ctx.lineTo(x + 28 - (brickShift % 10), y + 31);
-          ctx.stroke();
+          worldCtx.fillStyle = "rgba(255, 220, 175, 0.05)";
+          worldCtx.fillRect(x + 3, y + 3, TILE_SIZE - 6, 3);
+          worldCtx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+          worldCtx.lineWidth = 1;
+          worldCtx.beginPath();
+          worldCtx.moveTo(x + 2, y + 18);
+          worldCtx.lineTo(x + TILE_SIZE - 2, y + 18);
+          worldCtx.moveTo(x + 2, y + 31);
+          worldCtx.lineTo(x + TILE_SIZE - 2, y + 31);
+          worldCtx.moveTo(x + 14 + (brickShift % 16), y + 2);
+          worldCtx.lineTo(x + 14 + (brickShift % 16), y + 18);
+          worldCtx.moveTo(x + 28 - (brickShift % 10), y + 18);
+          worldCtx.lineTo(x + 28 - (brickShift % 10), y + 31);
+          worldCtx.stroke();
 
           // Dark overhanging front face / shadow lip
-          ctx.fillStyle = "#0e0b13";
-          ctx.fillRect(x, y + TILE_SIZE - 8, TILE_SIZE, 8);
-          ctx.fillStyle = "rgba(255, 195, 130, 0.04)";
-          ctx.fillRect(x + 2, y + TILE_SIZE - 9, TILE_SIZE - 4, 1);
+          worldCtx.fillStyle = "#0e0b13";
+          worldCtx.fillRect(x, y + TILE_SIZE - 8, TILE_SIZE, 8);
+          worldCtx.fillStyle = "rgba(255, 195, 130, 0.04)";
+          worldCtx.fillRect(x + 2, y + TILE_SIZE - 9, TILE_SIZE - 4, 1);
 
           // Subtle moss / crack weathering on some wall tiles
           if (d.moss) {
-            ctx.fillStyle = "rgba(38, 58, 42, 0.35)";
-            ctx.fillRect(x + 6, y + TILE_SIZE - 12, 10, 4);
-            ctx.fillRect(x + 10, y + TILE_SIZE - 14, 6, 3);
+            worldCtx.fillStyle = "rgba(38, 58, 42, 0.35)";
+            worldCtx.fillRect(x + 6, y + TILE_SIZE - 12, 10, 4);
+            worldCtx.fillRect(x + 10, y + TILE_SIZE - 14, 6, 3);
           } else if (d.crack) {
-            ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
-            ctx.beginPath();
-            ctx.moveTo(x + 10, y + 6);
-            ctx.lineTo(x + 16, y + 16);
-            ctx.lineTo(x + 13, y + 26);
-            ctx.stroke();
+            worldCtx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+            worldCtx.beginPath();
+            worldCtx.moveTo(x + 10, y + 6);
+            worldCtx.lineTo(x + 16, y + 16);
+            worldCtx.lineTo(x + 13, y + 26);
+            worldCtx.stroke();
           }
         } else {
           // Dark damp stone floor tile
           const base = 20 + d.shade;
-          ctx.fillStyle = `rgb(${base + 3}, ${base}, ${base + 7})`;
-          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+          worldCtx.fillStyle = `rgb(${base + 3}, ${base}, ${base + 7})`;
+          worldCtx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
 
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.32)";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+          worldCtx.strokeStyle = "rgba(0, 0, 0, 0.32)";
+          worldCtx.lineWidth = 1;
+          worldCtx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
 
           if (d.crack) {
-            ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
-            ctx.beginPath();
-            ctx.moveTo(x + 12, y + 10);
-            ctx.lineTo(x + 22, y + 21);
-            ctx.lineTo(x + 18, y + 34);
-            ctx.stroke();
+            worldCtx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+            worldCtx.beginPath();
+            worldCtx.moveTo(x + 12, y + 10);
+            worldCtx.lineTo(x + 22, y + 21);
+            worldCtx.lineTo(x + 18, y + 34);
+            worldCtx.stroke();
           } else if (d.moss) {
-            ctx.fillStyle = "rgba(36, 54, 40, 0.3)";
-            ctx.beginPath();
-            ctx.arc(x + 14, y + 36, 6, 0, Math.PI * 2);
-            ctx.fill();
+            worldCtx.fillStyle = "rgba(36, 54, 40, 0.3)";
+            worldCtx.beginPath();
+            worldCtx.arc(x + 14, y + 36, 6, 0, Math.PI * 2);
+            worldCtx.fill();
           }
 
           // Contact shadow cast by adjacent walls for claustrophobic corridor depth
           if (isWallTile(c, r - 1)) {
-            ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
-            ctx.fillRect(x, y, TILE_SIZE, 9);
+            worldCtx.fillStyle = "rgba(0, 0, 0, 0.42)";
+            worldCtx.fillRect(x, y, TILE_SIZE, 9);
           }
           if (isWallTile(c - 1, r)) {
-            ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
-            ctx.fillRect(x, y, 6, TILE_SIZE);
+            worldCtx.fillStyle = "rgba(0, 0, 0, 0.28)";
+            worldCtx.fillRect(x, y, 6, TILE_SIZE);
           }
           if (isWallTile(c + 1, r)) {
-            ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
-            ctx.fillRect(x + TILE_SIZE - 5, y, 5, TILE_SIZE);
+            worldCtx.fillStyle = "rgba(0, 0, 0, 0.24)";
+            worldCtx.fillRect(x + TILE_SIZE - 5, y, 5, TILE_SIZE);
           }
         }
       }
@@ -1531,18 +1550,22 @@
 
     // Etched starting-point stone sigil under player spawn
     const sp = state.spawnPoint;
-    ctx.save();
-    ctx.translate(sp.x, sp.y);
-    ctx.strokeStyle = "rgba(215, 165, 95, 0.28)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 15, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(215, 165, 95, 0.16)";
-    ctx.beginPath();
-    ctx.arc(0, 0, 9, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    worldCtx.save();
+    worldCtx.translate(sp.x, sp.y);
+    worldCtx.strokeStyle = "rgba(215, 165, 95, 0.28)";
+    worldCtx.lineWidth = 1.5;
+    worldCtx.beginPath();
+    worldCtx.arc(0, 0, 15, 0, Math.PI * 2);
+    worldCtx.stroke();
+    worldCtx.strokeStyle = "rgba(215, 165, 95, 0.16)";
+    worldCtx.beginPath();
+    worldCtx.arc(0, 0, 9, 0, Math.PI * 2);
+    worldCtx.stroke();
+    worldCtx.restore();
+  }
+
+  function drawWorld() {
+    ctx.drawImage(worldCanvas, 0, 0);
   }
 
   function drawMovingWalls() {
@@ -2256,6 +2279,12 @@
     drawDarkFog();
     drawParticlesAndWaves();
     drawLightingOverlay();
+
+    // Smooth dark fade-in transition when starting or entering a new floor
+    if (state.floorFade > 0.01) {
+      ctx.fillStyle = `rgba(3, 2, 6, ${state.floorFade.toFixed(3)})`;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
 
     ctx.restore();
   }
