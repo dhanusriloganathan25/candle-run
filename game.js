@@ -626,6 +626,10 @@
     ui.vignette.classList.remove("is-danger", "is-fuel-critical");
     ui.fuelAlert.classList.remove("is-visible");
 
+    ui.pauseBtn.textContent = "❚❚";
+    ui.pauseBtn.setAttribute("aria-pressed", "false");
+    ui.pauseBtn.title = "Pause Game (Esc / P)";
+
     loadFloor(1);
     state.mode = "playing";
     lastTime = 0; // avoid dt jump on the first frame after restart
@@ -637,9 +641,21 @@
   function togglePause() {
     if (state.mode === "playing") {
       state.mode = "paused";
+      state.keys.clear();
+      state.player.vx = 0;
+      state.player.vy = 0;
+      state.player.sprinting = false;
+      state.player.moving = false;
+      ui.pauseBtn.textContent = "▶";
+      ui.pauseBtn.setAttribute("aria-pressed", "true");
+      ui.pauseBtn.title = "Resume Game (Esc / P)";
       setOverlay("pause");
     } else if (state.mode === "paused") {
       state.mode = "playing";
+      lastTime = 0; // prevent delta-time jump on resume
+      ui.pauseBtn.textContent = "❚❚";
+      ui.pauseBtn.setAttribute("aria-pressed", "false");
+      ui.pauseBtn.title = "Pause Game (Esc / P)";
       setOverlay(null);
     }
   }
@@ -2256,6 +2272,10 @@
   }
 
   function init() {
+    ui.pauseBtn.textContent = "❚❚";
+    ui.pauseBtn.setAttribute("aria-pressed", "false");
+    ui.pauseBtn.title = "Pause Game (Esc / P)";
+
     loadFloor(1);
     updateHUD();
     setOverlay("menu");
