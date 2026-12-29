@@ -172,16 +172,16 @@
   const LEVELS = [
     [
       "####################",
-      "#P..W..#.....#....A#",
-      "#.##.#.#.###.#.###.#",
-      "#.#..#...#W..#...#.#",
-      "#.#.###.##.#####.#.#",
-      "#...#...A#.....#...#",
-      "###.#.######.#.###.#",
-      "#W..#....#...#...W.#",
-      "#.##.###.#.#####.#.#",
-      "#..A...#...#S....#E#",
-      "#....#...#...###...#",
+      "#P..#..W..#...#...A#",
+      "#.#.#.###.#.#.#.##.#",
+      "#.#.....#...#.#..#.#",
+      "#.#.###.#####.##.#.#",
+      "#...#..A#...#....#.#",
+      "###.#.###.#.######.#",
+      "#W..#...#.#...#...W#",
+      "#.#####.#.###.#.####",
+      "#..A#...#...#S....E#",
+      "#...#.#.#.#.###.##.#",
       "####################",
     ],
     [
@@ -201,13 +201,13 @@
     [
       "####################",
       "#E#...W...#...W...P#",
-      "#.#.#####.#.#####.##",
+      "#.#.###.#.#.#.###.##",
       "#...#A..#...#..A#..#",
-      "###.#.#.##.##.#.#.##",
+      "###.#.#.#####.#.#.##",
       "#W..#.#...#...#.#.W#",
       "#.##..###.#.###..#.#",
       "#..A#.....#.....#A.#",
-      "###.###.#####.###.##",
+      "###.#.#.#####.#.#.##",
       "#...#..S..#..W..#..#",
       "#A..#...#...#...#..#",
       "####################",
@@ -231,6 +231,7 @@
     waxPickups: [],
     particles: [],
     noiseRings: [],
+    spawnPoint: { x: TILE_SIZE * 1.5, y: TILE_SIZE * 1.5 },
     exitGate: { x: 0, y: 0, open: false },
     player: {
       x: TILE_SIZE * 1.5,
@@ -359,6 +360,7 @@
         });
 
         if (ch === "P") {
+          state.spawnPoint = { x: cx, y: cy };
           state.player.x = cx;
           state.player.y = cy;
           state.player.vx = 0;
@@ -924,55 +926,105 @@
         const d = state.floorDetails[r][c];
 
         if (state.grid[r][c] === "#") {
-          // Stone wall base
-          ctx.fillStyle = "#1c1824";
+          // Deep stone wall base
+          ctx.fillStyle = "#16121d";
           ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
 
-          // Inner carved stone block
-          ctx.fillStyle = "#262130";
-          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 6);
+          // Upper stone face (staggered brick look)
+          ctx.fillStyle = "#231e2c";
+          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 8);
 
-          // Top bevel highlight
-          ctx.fillStyle = "rgba(255, 220, 175, 0.08)";
-          ctx.fillRect(x + 2, y + 2, TILE_SIZE - 4, 3);
-
-          // Bottom shadow lip
-          ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
-          ctx.fillRect(x, y + TILE_SIZE - 6, TILE_SIZE, 6);
-
-          // Subtle mortar line
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+          // Staggered masonry block highlights
+          const brickShift = (r % 2) * 12;
+          ctx.fillStyle = "rgba(255, 220, 175, 0.05)";
+          ctx.fillRect(x + 3, y + 3, TILE_SIZE - 6, 3);
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(x + 4, y + TILE_SIZE / 2);
-          ctx.lineTo(x + TILE_SIZE - 4, y + TILE_SIZE / 2);
+          ctx.moveTo(x + 2, y + 18);
+          ctx.lineTo(x + TILE_SIZE - 2, y + 18);
+          ctx.moveTo(x + 2, y + 31);
+          ctx.lineTo(x + TILE_SIZE - 2, y + 31);
+          ctx.moveTo(x + 14 + (brickShift % 16), y + 2);
+          ctx.lineTo(x + 14 + (brickShift % 16), y + 18);
+          ctx.moveTo(x + 28 - (brickShift % 10), y + 18);
+          ctx.lineTo(x + 28 - (brickShift % 10), y + 31);
           ctx.stroke();
+
+          // Dark overhanging front face / shadow lip
+          ctx.fillStyle = "#0e0b13";
+          ctx.fillRect(x, y + TILE_SIZE - 8, TILE_SIZE, 8);
+          ctx.fillStyle = "rgba(255, 195, 130, 0.04)";
+          ctx.fillRect(x + 2, y + TILE_SIZE - 9, TILE_SIZE - 4, 1);
+
+          // Subtle moss / crack weathering on some wall tiles
+          if (d.moss) {
+            ctx.fillStyle = "rgba(38, 58, 42, 0.35)";
+            ctx.fillRect(x + 6, y + TILE_SIZE - 12, 10, 4);
+            ctx.fillRect(x + 10, y + TILE_SIZE - 14, 6, 3);
+          } else if (d.crack) {
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+            ctx.beginPath();
+            ctx.moveTo(x + 10, y + 6);
+            ctx.lineTo(x + 16, y + 16);
+            ctx.lineTo(x + 13, y + 26);
+            ctx.stroke();
+          }
         } else {
-          // Textured stone floor tile
-          const base = 24 + d.shade;
-          ctx.fillStyle = `rgb(${base + 4}, ${base}, ${base + 9})`;
+          // Dark damp stone floor tile
+          const base = 20 + d.shade;
+          ctx.fillStyle = `rgb(${base + 3}, ${base}, ${base + 7})`;
           ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
 
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.32)";
           ctx.lineWidth = 1;
           ctx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
 
           if (d.crack) {
-            ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
             ctx.beginPath();
             ctx.moveTo(x + 12, y + 10);
             ctx.lineTo(x + 22, y + 21);
             ctx.lineTo(x + 18, y + 34);
             ctx.stroke();
           } else if (d.moss) {
-            ctx.fillStyle = "rgba(42, 62, 46, 0.28)";
+            ctx.fillStyle = "rgba(36, 54, 40, 0.3)";
             ctx.beginPath();
-            ctx.arc(x + 14, y + 36, 7, 0, Math.PI * 2);
+            ctx.arc(x + 14, y + 36, 6, 0, Math.PI * 2);
             ctx.fill();
+          }
+
+          // Contact shadow cast by adjacent walls for claustrophobic corridor depth
+          if (isWallTile(c, r - 1)) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+            ctx.fillRect(x, y, TILE_SIZE, 9);
+          }
+          if (isWallTile(c - 1, r)) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+            ctx.fillRect(x, y, 6, TILE_SIZE);
+          }
+          if (isWallTile(c + 1, r)) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+            ctx.fillRect(x + TILE_SIZE - 5, y, 5, TILE_SIZE);
           }
         }
       }
     }
+
+    // Etched starting-point stone sigil under player spawn
+    const sp = state.spawnPoint;
+    ctx.save();
+    ctx.translate(sp.x, sp.y);
+    ctx.strokeStyle = "rgba(215, 165, 95, 0.28)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(215, 165, 95, 0.16)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawExitGate() {
