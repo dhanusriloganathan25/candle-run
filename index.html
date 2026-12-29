@@ -73,10 +73,15 @@
       <!-- Level Clear Overlay -->
       <div id="overlay-levelclear" class="overlay">
         <div class="overlay-card compact">
-          <p class="eyebrow">GATE UNSEALED</p>
+          <p class="eyebrow">LEVEL COMPLETE</p>
           <h2 id="levelclear-title" class="overlay-title">FLOOR 1 CLEARED</h2>
-          <p id="levelclear-desc" class="subtitle">You descend deeper into the catacomb...</p>
-          <button id="btn-next-floor" class="primary-btn" type="button">DESCEND</button>
+          <p id="levelclear-desc" class="subtitle">You escaped the dark corridor.</p>
+          <div class="stats-row">
+            <div><span class="stat-label">TIME</span><span id="clear-time" class="stat-val">00:00</span></div>
+            <div><span class="stat-label">FUEL LEFT</span><span id="clear-fuel" class="stat-val">100%</span></div>
+            <div><span class="stat-label">SCORE</span><span id="clear-score" class="stat-val">0</span></div>
+          </div>
+          <button id="btn-next-floor" class="primary-btn" type="button">CONTINUE TO LEVEL 2</button>
         </div>
       </div>
 

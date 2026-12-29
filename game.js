@@ -48,6 +48,9 @@
     retryBtn: document.getElementById("btn-retry"),
     levelClearTitle: document.getElementById("levelclear-title"),
     levelClearDesc: document.getElementById("levelclear-desc"),
+    clearTime: document.getElementById("clear-time"),
+    clearFuel: document.getElementById("clear-fuel"),
+    clearScore: document.getElementById("clear-score"),
     gameOverReason: document.getElementById("gameover-reason"),
     statFloor: document.getElementById("stat-floor"),
     statScore: document.getElementById("stat-score"),
@@ -228,6 +231,7 @@
     bestScore: Number(localStorage.getItem(BEST_SCORE_KEY) || 0),
     time: 0,
     elapsedTime: 0,
+    floorStartTime: 0,
     lowWaxWarned: false,
     shake: 0,
     flareWave: null,
@@ -420,7 +424,8 @@
       state.floorDetails.push(detailRow);
     }
 
-    // Restore a fair amount of wax on descend, slightly less on deeper floors
+    // Reset per-floor completion timer and restore a fair amount of wax on descend
+    state.floorStartTime = state.elapsedTime;
     state.player.wax = floorNum === 1 ? 100 : Math.min(100, Math.max(70, state.player.wax + 35));
     if (floorNum === 1) {
       setStatus(
@@ -967,9 +972,19 @@
     }
   }
 
+  function formatTime(totalSeconds) {
+    const secs = Math.max(0, Math.floor(totalSeconds));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+
   function completeLevel() {
     if (state.mode !== "playing") return;
     const p = state.player;
+    const levelSeconds = Math.max(0, state.elapsedTime - state.floorStartTime);
+    const fuelLeftPct = Math.round(clamp((p.wax / p.maxWax) * 100, 0, 100));
+
     state.score += 300 + Math.round(p.wax * 2);
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
@@ -980,8 +995,18 @@
     ui.vignette.classList.remove("is-fuel-critical", "is-danger");
     AudioSys.playGateOpen();
     state.mode = "levelclear";
-    ui.levelClearTitle.textContent = `FLOOR ${state.floor} CLEARED`;
-    ui.levelClearDesc.textContent = `Score: ${state.score} — The catacomb grows colder below...`;
+
+    const nextLevel = state.floor + 1;
+    ui.levelClearTitle.textContent = `LEVEL ${state.floor} COMPLETE`;
+    ui.levelClearDesc.textContent =
+      state.floor === 1
+        ? "You escaped the first dark corridor. Darker halls await ahead."
+        : "The catacomb grows colder and darker below...";
+    ui.clearTime.textContent = formatTime(levelSeconds);
+    ui.clearFuel.textContent = `${fuelLeftPct}%`;
+    ui.clearScore.textContent = String(state.score);
+    ui.nextFloorBtn.textContent = `CONTINUE TO LEVEL ${nextLevel}`;
+
     updateHUD();
     setOverlay("levelclear");
   }
