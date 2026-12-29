@@ -223,6 +223,8 @@
     score: 0,
     bestScore: Number(localStorage.getItem(BEST_SCORE_KEY) || 0),
     time: 0,
+    elapsedTime: 0,
+    lowWaxWarned: false,
     shake: 0,
     flareWave: null,
     grid: [],
@@ -405,10 +407,13 @@
     AudioSys.unlock();
     state.floor = 1;
     state.score = 0;
+    state.elapsedTime = 0;
+    state.lowWaxWarned = false;
     state.player.wax = 100;
     loadFloor(1);
     state.mode = "playing";
     setOverlay(null);
+    updateHUD();
   }
 
   function togglePause() {
@@ -741,10 +746,17 @@
 
     if (p.flareCooldown > 0) p.flareCooldown -= dt;
 
-    // Candle wax drain (slightly faster while sprinting or on deeper floors)
+    // Candle fuel drain based on elapsed gameplay time (faster when sprinting or deeper)
     const drainBase = 1.65 + (state.floor - 1) * 0.25;
     const drainRate = p.sprinting ? drainBase * 1.9 : drainBase;
-    p.wax = Math.max(0, p.wax - drainRate * dt);
+    p.wax = clamp(p.wax - drainRate * dt, 0, p.maxWax);
+
+    if (!state.lowWaxWarned && p.wax <= 25 && p.wax > 0) {
+      state.lowWaxWarned = true;
+      setStatus("Warning: Your candle fuel is running dangerously low!", 3.2);
+    } else if (state.lowWaxWarned && p.wax > 35) {
+      state.lowWaxWarned = false;
+    }
 
     // Noise ring when sprinting alerts The Hollow
     if (p.sprinting) {
@@ -765,7 +777,9 @@
     }
 
     if (p.wax <= 0) {
-      triggerGameOver("YOUR FLAME DIED");
+      p.wax = 0;
+      updateHUD();
+      triggerGameOver("YOUR CANDLE FUEL RAN OUT");
     }
   }
 
@@ -985,6 +999,7 @@
 
     if (state.mode !== "playing") return;
 
+    state.elapsedTime += dt;
     updatePlayer(dt);
     updateStalker(dt);
     updateInteractions();
