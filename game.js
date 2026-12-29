@@ -599,7 +599,10 @@
   // ---------------------------------------------------------------------------
   // Particles & Effects
   // ---------------------------------------------------------------------------
+  const MAX_PARTICLES = 140;
+
   function spawnEmber(x, y, color = "#ffbe55", speed = 28, life = 0.55, size = 2.2) {
+    if (state.particles.length >= MAX_PARTICLES) return;
     const angle = Math.random() * Math.PI * 2;
     state.particles.push({
       x,
@@ -990,9 +993,10 @@
     updateEffects(dt);
 
     if (state.mode === "menu") {
-      // Gentle living ember effect on start screen
-      if (Math.random() < 0.16) {
-        spawnEmber(state.player.x, state.player.y - 8, "#ffc15e", 14, 0.55, 1.8);
+      // Gentle living ember effect on start screen aligned to the candle flame
+      if (Math.random() < 0.14) {
+        const anchor = getCandleAnchor();
+        spawnEmber(anchor.flameX, anchor.flameY - 2, "#ffc15e", 14, 0.55, 1.8);
       }
       return;
     }
@@ -1319,6 +1323,28 @@
     "..............",
   ];
 
+  // Seed lightweight fixed-pool glowing sparks that drift smoothly around the candle flame
+  const flameSparks = Array.from({ length: 8 }, (_, i) => ({
+    phase: (i / 8) * Math.PI * 2,
+    speed: 0.7 + (i % 3) * 0.32,
+    radiusX: 4 + (i % 4) * 2.2,
+    rise: 14 + (i % 3) * 6,
+    size: 1.0 + (i % 2) * 0.8,
+  }));
+
+  // Deterministic smooth organic flicker for natural flame brightness, size, and sway
+  function getFlameFlicker(t, waxRatio) {
+    const wave =
+      Math.sin(t * 11.3) * 0.45 +
+      Math.sin(t * 23.7 + 1.4) * 0.35 +
+      Math.sin(t * 37.9 + 2.8) * 0.2;
+    const lowFuelSputter = waxRatio < 0.25 ? Math.max(0, Math.sin(t * 47.0)) * -0.28 : 0;
+    const brightness = clamp(0.95 + wave * 0.16 + lowFuelSputter, 0.55, 1.18);
+    const sizeScale = clamp(1.0 + wave * 0.14 + lowFuelSputter * 0.8, 0.65, 1.22);
+    const sway = Math.sin(t * 9.5) * 0.8 + Math.sin(t * 19.3 + 0.7) * 0.55;
+    return { wave, brightness, sizeScale, sway };
+  }
+
   // Shared anchor so the candle, flame, embers, and light always follow the player
   function getCandleAnchor() {
     const p = state.player;
@@ -1331,18 +1357,30 @@
     const candleHeight = Math.max(4, Math.round(4 + waxRatio * 6)); // melts down with wax
     const wickX = holderX;
     const wickY = holderY - candleHeight - 2;
-    const sway = Math.sin(state.time * 16) * 0.8 + Math.sin(state.time * 29) * 0.5;
-    const flameX = wickX + p.flameLagX * 0.55 + sway;
+    const flicker = getFlameFlicker(state.time, waxRatio);
+    const flameX = wickX + p.flameLagX * 0.55 + flicker.sway;
     const flameY = wickY - 4 + p.flameLagY * 0.45;
-    return { bobY, holderX, holderY, waxRatio, candleHeight, wickX, wickY, flameX, flameY };
+    return {
+      bobY,
+      holderX,
+      holderY,
+      waxRatio,
+      candleHeight,
+      wickX,
+      wickY,
+      flameX,
+      flameY,
+      flicker,
+    };
   }
 
   function drawPlayerCandle(anchor) {
-    const { holderX, holderY, waxRatio, candleHeight, wickX, wickY, flameX, flameY } = anchor;
+    const { holderX, holderY, waxRatio, candleHeight, wickX, wickY, flameX, flameY, flicker } = anchor;
     const fx = Math.round(flameX);
     const fy = Math.round(flameY);
     const tall = waxRatio > 0.35;
-    const sputter = waxRatio < 0.25 ? Math.sin(state.time * 42) * 1.4 : 0;
+    const flameH = Math.max(3, Math.round((tall ? 6 : 4) * flicker.sizeScale));
+    const flameW = Math.max(4, Math.round(6 * (0.9 + flicker.sizeScale * 0.12)));
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -1368,35 +1406,55 @@
     ctx.fillStyle = "#1c1310";
     ctx.fillRect(wickX - 1, wickY + 1, 2, 2);
 
-    // Soft local light halo around the flame
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    const haloRadius = 18 + waxRatio * 14 + sputter * 2;
-    const halo = ctx.createRadialGradient(flameX, flameY, 1, flameX, flameY, haloRadius);
-    halo.addColorStop(0, "rgba(255, 225, 145, 0.55)");
-    halo.addColorStop(0.45, waxRatio < 0.25 ? "rgba(255, 90, 35, 0.28)" : "rgba(255, 155, 50, 0.26)");
-    halo.addColorStop(1, "rgba(255, 110, 20, 0)");
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(flameX, flameY, haloRadius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    if (waxRatio > 0) {
+      // Soft local light halo around the flame reacting to flicker brightness & size
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const haloRadius = (18 + waxRatio * 16) * (0.88 + flicker.sizeScale * 0.18);
+      const halo = ctx.createRadialGradient(flameX, flameY, 1, flameX, flameY, haloRadius);
+      halo.addColorStop(0, `rgba(255, 228, 150, ${(0.52 * flicker.brightness).toFixed(3)})`);
+      halo.addColorStop(
+        0.45,
+        waxRatio < 0.25
+          ? `rgba(255, 88, 32, ${(0.28 * flicker.brightness).toFixed(3)})`
+          : `rgba(255, 155, 50, ${(0.26 * flicker.brightness).toFixed(3)})`
+      );
+      halo.addColorStop(1, "rgba(255, 110, 20, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(flameX, flameY, haloRadius, 0, Math.PI * 2);
+      ctx.fill();
 
-    // Animated layered pixel-art flame
-    const tipOffset = Math.round(Math.sin(state.time * 22) * 1.1);
-    ctx.fillStyle = waxRatio < 0.25 ? "#d93b1a" : "#ff6f1c";
-    ctx.fillRect(fx - 3, fy - (tall ? 2 : 1), 6, tall ? 6 : 4);
-    ctx.fillRect(fx - 2, fy - (tall ? 4 : 2), 4, tall ? 3 : 2);
-    ctx.fillRect(fx - 1 + tipOffset, fy - (tall ? 6 : 4), 2, 2);
+      // Subtle glowing sparks rising around the flame (fixed pool, no allocation)
+      for (let i = 0; i < flameSparks.length; i++) {
+        const sp = flameSparks[i];
+        const cycle = (state.time * sp.speed + sp.phase) % 1;
+        const alpha = Math.sin(cycle * Math.PI) * 0.7 * waxRatio * flicker.brightness;
+        if (alpha <= 0.05) continue;
+        const sx = flameX + Math.sin(state.time * 4.5 + sp.phase * 3) * sp.radiusX;
+        const sy = flameY - cycle * sp.rise;
+        ctx.fillStyle = `rgba(255, 212, 115, ${alpha.toFixed(3)})`;
+        ctx.fillRect(Math.round(sx), Math.round(sy), sp.size, sp.size);
+      }
+      ctx.restore();
 
-    // Bright golden mid-flame
-    ctx.fillStyle = "#ffca4b";
-    ctx.fillRect(fx - 2, fy - 1, 4, tall ? 4 : 3);
-    ctx.fillRect(fx - 1 + Math.round(tipOffset * 0.5), fy - (tall ? 3 : 2), 2, 2);
+      // Animated layered pixel-art flame
+      const tipOffset = Math.round(flicker.sway * 1.15);
+      const halfW = Math.floor(flameW / 2);
+      ctx.fillStyle = waxRatio < 0.25 ? "#d93b1a" : "#ff6f1c";
+      ctx.fillRect(fx - halfW, fy + 3 - flameH, flameW, flameH);
+      ctx.fillRect(fx - 2, fy + 1 - flameH, 4, 3);
+      ctx.fillRect(fx - 1 + tipOffset, fy - 1 - flameH, 2, 2);
 
-    // Hot cream-white inner core
-    ctx.fillStyle = "#fff8cf";
-    ctx.fillRect(fx - 1, fy, 2, 3);
+      // Bright golden mid-flame
+      ctx.fillStyle = "#ffca4b";
+      ctx.fillRect(fx - 2, fy + 2 - Math.max(3, flameH - 2), 4, Math.max(3, flameH - 2));
+      ctx.fillRect(fx - 1 + Math.round(tipOffset * 0.5), fy - Math.max(2, flameH - 3), 2, 2);
+
+      // Hot cream-white inner core
+      ctx.fillStyle = flicker.brightness > 0.9 ? "#fffbe0" : "#ffebb0";
+      ctx.fillRect(fx - 1, fy, 2, 3);
+    }
 
     ctx.restore();
   }
@@ -1477,14 +1535,10 @@
 
   function drawLightingOverlay() {
     const p = state.player;
-    const waxRatio = clamp(p.wax / p.maxWax, 0, 1);
+    const candle = getCandleAnchor();
+    const waxRatio = candle.waxRatio;
     const fuelCurve = Math.pow(waxRatio, 0.85);
-    const flicker =
-      waxRatio > 0
-        ? Math.sin(state.time * 13.7) * (3 + waxRatio * 2.5) +
-          Math.sin(state.time * 27.3) * 2 +
-          (waxRatio < 0.25 ? Math.sin(state.time * 53) * 6 : 0)
-        : 0;
+    const flickerMod = candle.flicker.wave * (3 + waxRatio * 3.5);
 
     // Visible light radius shrinks smoothly as candle fuel decreases (235px -> 26px -> 0px)
     const minRadius = waxRatio > 0 ? 26 : 0;
@@ -1492,7 +1546,11 @@
     const candleRadius =
       waxRatio <= 0
         ? 0
-        : clamp(minRadius + fuelCurve * (maxRadius - minRadius) + flicker, 18, 255);
+        : clamp(
+            (minRadius + fuelCurve * (maxRadius - minRadius)) * (0.94 + candle.flicker.sizeScale * 0.08) + flickerMod,
+            18,
+            260
+          );
 
     // 1. Fill offscreen canvas with deep darkness covering the entire maze
     lightCtx.globalCompositeOperation = "source-over";
@@ -1517,11 +1575,11 @@
       lightCtx.fill();
     }
 
-    // Player candle light (exact shared anchor with the carried flame)
-    const candle = getCandleAnchor();
+    // Player candle light (exact shared anchor & flicker with the carried flame)
     const lightX = candle.flameX;
     const lightY = candle.flameY;
-    const lightStrength = waxRatio <= 0 ? 0 : clamp(0.55 + waxRatio * 0.45, 0.55, 1);
+    const lightStrength =
+      waxRatio <= 0 ? 0 : clamp((0.55 + waxRatio * 0.45) * candle.flicker.brightness, 0.4, 1);
     punchLight(lightX, lightY, candleRadius, 0.42, lightStrength);
 
     // Flare burst light
