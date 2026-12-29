@@ -173,18 +173,19 @@
   //   E = Exit gate
   // ---------------------------------------------------------------------------
   const LEVELS = [
+    // Level 1: Beginner-friendly dark maze with clear pathways, nearby wax, 2 altars, minimal hazard
     [
       "####################",
-      "#P..#..W..#...#...A#",
-      "#.#.#.###.#.#.#.##.#",
-      "#.#.....#...#.#..#.#",
-      "#.#.###.#####.##.#.#",
-      "#...#..A#...#....#.#",
-      "###.#.###.#.######.#",
-      "#W..#...#.#...#...W#",
-      "#.#####.#.###.#.####",
-      "#..A#...#...#S....E#",
-      "#...#.#.#.#.###.##.#",
+      "#P..W....#.........#",
+      "#.##.###.#.#####.#.#",
+      "#.#..#...#.#...#.#.#",
+      "#.#.##.#.#.#.A.#.#.#",
+      "#......#...#...#...#",
+      "#.####.#####.###.#.#",
+      "#...W#.....#.....#.#",
+      "#.##.#.###.###.#.#.#",
+      "#.#..#..A#..W..#..E#",
+      "#.#S.#...#.....#...#",
       "####################",
     ],
     [
@@ -400,7 +401,7 @@
           state.stalker.y = cy;
           state.stalker.vx = 0;
           state.stalker.vy = 0;
-          state.stalker.stunTimer = 1.2;
+          state.stalker.stunTimer = floorNum === 1 ? 3.2 : 1.2;
           state.stalker.chasing = false;
           state.stalker.lastHeardX = null;
           state.stalker.lastHeardY = null;
@@ -421,7 +422,14 @@
 
     // Restore a fair amount of wax on descend, slightly less on deeper floors
     state.player.wax = floorNum === 1 ? 100 : Math.min(100, Math.max(70, state.player.wax + 35));
-    setStatus(`Floor ${floorNum}: Ignite all ${state.altars.length} altars to open the exit gate.`, 4.5);
+    if (floorNum === 1) {
+      setStatus(
+        `Floor 1: Move with WASD/Arrows, grab wax for fuel, light all ${state.altars.length} altars, then reach the exit door.`,
+        8.0
+      );
+    } else {
+      setStatus(`Floor ${floorNum}: Ignite all ${state.altars.length} altars to open the exit gate.`, 4.5);
+    }
     updateHUD();
   }
 
@@ -771,8 +779,8 @@
 
     if (p.flareCooldown > 0) p.flareCooldown -= dt;
 
-    // Candle fuel drain based on elapsed gameplay time (faster when sprinting or deeper)
-    const drainBase = 1.65 + (state.floor - 1) * 0.25;
+    // Candle fuel drain based on elapsed gameplay time (gentle on Level 1, faster when sprinting or deeper)
+    const drainBase = state.floor === 1 ? 1.15 : 1.65 + (state.floor - 2) * 0.25;
     const drainRate = p.sprinting ? drainBase * 1.9 : drainBase;
     p.wax = clamp(p.wax - drainRate * dt, 0, p.maxWax);
 
@@ -857,7 +865,7 @@
     }
 
     const angle = Math.atan2(s.targetY - s.y, s.targetX - s.x);
-    const baseSpeed = 58 + (state.floor - 1) * 10;
+    const baseSpeed = state.floor === 1 ? 40 : 58 + (state.floor - 2) * 10;
     const speed = s.chasing ? baseSpeed + 28 : baseSpeed;
 
     s.vx = Math.cos(angle) * speed;
