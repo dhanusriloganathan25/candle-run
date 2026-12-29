@@ -603,15 +603,35 @@
 
   function startNewGame() {
     AudioSys.unlock();
+    // Full clean reset: position, fuel, timers, score, level progress, effects & audio timers
     state.floor = 1;
     state.score = 0;
     state.elapsedTime = 0;
+    state.floorStartTime = 0;
+    state.levelTimeRemaining = null;
     state.lowWaxWarned = false;
-    state.player.wax = 100;
+    state.shake = 0;
+    state.dangerLevel = 0;
+    state.keys.clear();
+
+    state.player.wax = state.player.maxWax;
+    state.player.sprinting = false;
+    state.player.noiseTimer = 0;
+    state.player.flareCooldown = 0;
+
+    AudioSys.heartbeatTimer = 0;
+    AudioSys.footstepTimer = 0;
+    AudioSys.collisionCooldown = 0;
+
+    ui.vignette.classList.remove("is-danger", "is-fuel-critical");
+    ui.fuelAlert.classList.remove("is-visible");
+
     loadFloor(1);
     state.mode = "playing";
+    lastTime = 0; // avoid dt jump on the first frame after restart
     setOverlay(null);
     updateHUD();
+    ensureLoopRunning();
   }
 
   function togglePause() {
@@ -2213,9 +2233,10 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Main Loop & Initialization
+  // Main Loop & Initialization (single RAF guard prevents duplicate loops)
   // ---------------------------------------------------------------------------
   let lastTime = 0;
+  let rafId = null;
 
   function gameLoop(timestamp) {
     if (!lastTime) lastTime = timestamp;
@@ -2224,14 +2245,21 @@
 
     update(dt);
     render();
-    requestAnimationFrame(gameLoop);
+    rafId = requestAnimationFrame(gameLoop);
+  }
+
+  function ensureLoopRunning() {
+    if (rafId === null) {
+      lastTime = 0;
+      rafId = requestAnimationFrame(gameLoop);
+    }
   }
 
   function init() {
     loadFloor(1);
     updateHUD();
     setOverlay("menu");
-    requestAnimationFrame(gameLoop);
+    ensureLoopRunning();
   }
 
   init();
