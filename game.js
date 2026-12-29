@@ -586,8 +586,9 @@
       });
     }
 
-    // Reset per-floor completion timer and fixed countdown limit (e.g., Level 2 = 90s)
+    // Reset per-floor completion timer, low-fuel warning flag, and fixed countdown limit (Level 2 = 90s)
     state.floorStartTime = state.elapsedTime;
+    state.lowWaxWarned = false;
     state.levelTimeRemaining = Object.prototype.hasOwnProperty.call(LEVEL_TIME_LIMITS, floorNum)
       ? LEVEL_TIME_LIMITS[floorNum]
       : null;
@@ -961,10 +962,14 @@
   ui.muteBtn.addEventListener("click", () => AudioSys.toggleMute());
 
   function advanceFloor() {
+    if (state.mode !== "levelclear") return;
     state.floor += 1;
+    state.keys.clear();
     loadFloor(state.floor);
     state.mode = "playing";
+    lastTime = 0; // avoid delta-time spike entering next level
     setOverlay(null);
+    updateHUD();
   }
 
   ui.nextFloorBtn.addEventListener("click", advanceFloor);
