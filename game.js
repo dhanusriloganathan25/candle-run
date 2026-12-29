@@ -222,6 +222,16 @@
     ],
   ];
 
+  // Controlled shifting stone slabs per floor (never permanently seal any route)
+  const LEVEL_MOVING_WALLS = {
+    2: [
+      { fromCol: 4, fromRow: 1, toCol: 6, toRow: 1, wait: 3.6, warn: 0.8, slide: 1.0, phase: 0.0 },
+      { fromCol: 9, fromRow: 3, toCol: 9, toRow: 5, wait: 4.0, warn: 0.8, slide: 1.0, phase: 1.6 },
+      { fromCol: 5, fromRow: 9, toCol: 7, toRow: 9, wait: 3.8, warn: 0.8, slide: 1.0, phase: 2.8 },
+      { fromCol: 13, fromRow: 1, toCol: 13, toRow: 3, wait: 4.2, warn: 0.8, slide: 1.0, phase: 0.9 },
+    ],
+  };
+
   // ---------------------------------------------------------------------------
   // Game State
   // ---------------------------------------------------------------------------
@@ -240,6 +250,7 @@
     floorDetails: [],
     altars: [],
     waxPickups: [],
+    movingWalls: [],
     particles: [],
     noiseRings: [],
     spawnPoint: { x: TILE_SIZE * 1.5, y: TILE_SIZE * 1.5 },
@@ -367,6 +378,7 @@
     state.floorDetails = [];
     state.altars = [];
     state.waxPickups = [];
+    state.movingWalls = [];
     state.particles = [];
     state.noiseRings = [];
     state.flareWave = null;
@@ -425,6 +437,31 @@
       state.floorDetails.push(detailRow);
     }
 
+    // Spawn movable shifting walls for floors that define them (e.g., Level 2)
+    const wallDefs = LEVEL_MOVING_WALLS[floorNum] || [];
+    for (const def of wallDefs) {
+      const fromX = def.fromCol * TILE_SIZE;
+      const fromY = def.fromRow * TILE_SIZE;
+      const toX = def.toCol * TILE_SIZE;
+      const toY = def.toRow * TILE_SIZE;
+      state.movingWalls.push({
+        fromX,
+        fromY,
+        toX,
+        toY,
+        x: fromX,
+        y: fromY,
+        wait: def.wait,
+        warn: def.warn,
+        slide: def.slide,
+        timer: def.phase,
+        warning: false,
+        moving: false,
+        trembleX: 0,
+        trembleY: 0,
+      });
+    }
+
     // Reset per-floor completion timer and restore a fair amount of wax on descend
     state.floorStartTime = state.elapsedTime;
     state.player.wax = floorNum === 1 ? 100 : Math.min(100, Math.max(70, state.player.wax + 35));
@@ -432,6 +469,11 @@
       setStatus(
         `Floor 1: Move with WASD/Arrows, grab wax for fuel, light all ${state.altars.length} altars, then reach the exit door.`,
         8.0
+      );
+    } else if (floorNum === 2) {
+      setStatus(
+        `Floor 2: Beware the shifting stone walls! Light all ${state.altars.length} altars to open the exit door.`,
+        6.5
       );
     } else {
       setStatus(`Floor ${floorNum}: Ignite all ${state.altars.length} altars to open the exit gate.`, 4.5);
@@ -598,6 +640,11 @@
         }
       }
 
+      // Dynamic shifting maze walls (smoothly push player/stalker out so no one gets trapped)
+      for (const mw of state.movingWalls) {
+        resolveCircleVsRect(entity, mw.x, mw.y, TILE_SIZE, TILE_SIZE);
+      }
+
       // Treat stone altar braziers as solid circular obstacles (lightable within reach)
       for (const altar of state.altars) {
         resolveCircleVsCircle(entity, altar.x, altar.y, 11);
@@ -627,6 +674,11 @@
       const sy = y1 + (y2 - y1) * t;
       if (isWallTile(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE))) {
         return false;
+      }
+      for (const mw of state.movingWalls) {
+        if (sx >= mw.x && sx <= mw.x + TILE_SIZE && sy >= mw.y && sy <= mw.y + TILE_SIZE) {
+          return false;
+        }
       }
     }
     return true;
@@ -1070,6 +1122,52 @@
     }
   }
 
+  function easeInOutCubic(t) {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function updateMovingWalls(dt) {
+    if (state.movingWalls.length === 0) return;
+
+    for (const mw of state.movingWalls) {
+      const halfCycle = mw.wait + mw.warn + mw.slide;
+      const fullCycle = halfCycle * 2;
+      mw.timer = (mw.timer + dt) % fullCycle;
+
+      const forward = mw.timer < halfCycle;
+      const localT = forward ? mw.timer : mw.timer - halfCycle;
+      mw.warning = false;
+      mw.moving = false;
+      mw.trembleX = 0;
+      mw.trembleY = 0;
+
+      if (localT < mw.wait) {
+        mw.x = forward ? mw.fromX : mw.toX;
+        mw.y = forward ? mw.fromY : mw.toY;
+      } else if (localT < mw.wait + mw.warn) {
+        mw.warning = true;
+        mw.x = forward ? mw.fromX : mw.toX;
+        mw.y = forward ? mw.fromY : mw.toY;
+        mw.trembleX = Math.sin(state.time * 55) * 1.6;
+        mw.trembleY = Math.cos(state.time * 47) * 0.9;
+      } else {
+        mw.moving = true;
+        const p = clamp((localT - mw.wait - mw.warn) / mw.slide, 0, 1);
+        const eased = easeInOutCubic(p);
+        const sx = forward ? mw.fromX : mw.toX;
+        const sy = forward ? mw.fromY : mw.toY;
+        const ex = forward ? mw.toX : mw.fromX;
+        const ey = forward ? mw.toY : mw.fromY;
+        mw.x = sx + (ex - sx) * eased;
+        mw.y = sy + (ey - sy) * eased;
+      }
+    }
+
+    // Re-resolve dynamic collisions immediately so shifting slabs push entities cleanly
+    resolveWallCollision(state.player);
+    resolveWallCollision(state.stalker);
+  }
+
   function update(dt) {
     state.time += dt;
     updateEffects(dt);
@@ -1086,6 +1184,7 @@
     if (state.mode !== "playing") return;
 
     state.elapsedTime += dt;
+    updateMovingWalls(dt);
     updatePlayer(dt);
     updateStalker(dt);
     updateInteractions();
@@ -1203,6 +1302,58 @@
     ctx.arc(0, 0, 9, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+  }
+
+  function drawMovingWalls() {
+    for (const mw of state.movingWalls) {
+      // Etched iron floor track showing the slab's travel path
+      ctx.save();
+      ctx.strokeStyle = "rgba(95, 125, 145, 0.28)";
+      ctx.lineWidth = 4;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(mw.fromX + TILE_SIZE / 2, mw.fromY + TILE_SIZE / 2);
+      ctx.lineTo(mw.toX + TILE_SIZE / 2, mw.toY + TILE_SIZE / 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const dx = Math.round(mw.x + mw.trembleX);
+      const dy = Math.round(mw.y + mw.trembleY);
+
+      // Soft contact shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+      ctx.fillRect(dx + 2, dy + 4, TILE_SIZE, TILE_SIZE - 2);
+
+      // Heavy ancient stone slab body
+      ctx.fillStyle = "#181523";
+      ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = mw.warning || mw.moving ? "#2a253d" : "#221e31";
+      ctx.fillRect(dx + 3, dy + 3, TILE_SIZE - 6, TILE_SIZE - 10);
+
+      // Subtle glowing rune seam warns the player before/during movement
+      const seamColor = mw.moving
+        ? "rgba(130, 210, 255, 0.65)"
+        : mw.warning
+          ? `rgba(255, 160, 75, ${(0.45 + Math.sin(state.time * 24) * 0.35).toFixed(2)})`
+          : "rgba(110, 145, 175, 0.28)";
+      ctx.strokeStyle = seamColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(dx + 4, dy + 4, TILE_SIZE - 8, TILE_SIZE - 12);
+
+      // Inner carved diamond rune
+      ctx.beginPath();
+      ctx.moveTo(dx + TILE_SIZE / 2, dy + 11);
+      ctx.lineTo(dx + TILE_SIZE - 12, dy + TILE_SIZE / 2 - 2);
+      ctx.lineTo(dx + TILE_SIZE / 2, dy + TILE_SIZE - 15);
+      ctx.lineTo(dx + 12, dy + TILE_SIZE / 2 - 2);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Overhanging dark stone lip
+      ctx.fillStyle = "#0e0b14";
+      ctx.fillRect(dx, dy + TILE_SIZE - 8, TILE_SIZE, 8);
+      ctx.restore();
+    }
   }
 
   function drawExitGate() {
@@ -1810,6 +1961,7 @@
     }
 
     drawWorld();
+    drawMovingWalls();
     drawExitGate();
     drawAltars();
     drawWaxPickups();
